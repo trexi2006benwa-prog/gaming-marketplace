@@ -1,254 +1,746 @@
-"""All HTML pages in one place. app.py loads them from here (no templates folder needed)."""
+
+"""All HTML pages in one place. app.py loads them from here."""
 
 TEMPLATES = {}
 
-TEMPLATES["account.html"] = r'''{% extends "base.html" %}{% block body %}<div class="card" style="max-width:420px;margin:auto"><h2>My account</h2>
-<p class="mut">{{user.name}} · {{user.phone}}</p><h3>Change password</h3><form method="post"><input type="hidden" name="csrf" value="{{csrf_token()}}">
-<input name="old_password" type="password" placeholder="Current password" required>
-<input name="new_password" type="password" placeholder="New password" required><button>Save</button></form></div>{% endblock %}
-'''
-
-TEMPLATES["admin.html"] = r'''{% extends "base.html" %}{% block body %}
-<div class="grid"><div class="card"><div class="mut">Users</div><b>{{stats.users}}</b></div><div class="card"><div class="mut">Pending sellers</div><b>{{stats.pending}}</b></div><div class="card"><div class="mut">Active listings</div><b>{{stats.active}}</b></div><div class="card"><div class="mut">Open disputes</div><b>{{stats.open_disputes}}</b></div><div class="card"><div class="mut">Completed volume</div><b>K{{'%.2f'|format(stats.volume)}}</b></div><div class="card"><div class="mut">Held for payout</div><b>K{{'%.2f'|format(stats.held)}}</b></div></div>
-<h2>Seller applications</h2><div class="scroll"><table><tr><th>Name</th><th>Phone</th><th>Status</th><th></th></tr>
-{% for s in sellers %}<tr><td>{{s.name}}</td><td>{{s.phone}}</td><td>{{s.status}}</td><td>
-<a class="btn sm ghost" href="/admin/kyc/{{s.user_id}}">View ID</a>
-<form class="inline" method="post" action="/admin/seller/{{s.user_id}}/approve"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Approve</button></form>
-<form class="inline" method="post" action="/admin/seller/{{s.user_id}}/reject"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input name="note" placeholder="reason"><button class="sm bad">Reject</button></form></td></tr>
-{% else %}<tr><td colspan="4" class="mut">None</td></tr>{% endfor %}</table></div>
-<h2>Orders</h2><div class="scroll"><table><tr><th>#</th><th>Item</th><th>Amount</th><th>Status</th><th>Payout</th><th></th></tr>
-{% for o in orders %}<tr><td><a href="/order/{{o.id}}">{{o.id}}</a></td><td>{{o.title}}</td><td>K{{'%.2f'|format(o.amount)}}</td><td><span class="badge s-{{o.status}}">{{o.status.replace('_',' ')}}</span></td>
-<td>{{o.payout_status}}{% if o.payout_release_at %} ({{o.payout_release_at.strftime('%d %b')}}){% endif %}</td><td>
-{% if o.status=='awaiting_payment' %}<form class="inline" method="post" action="/admin/order/{{o.id}}/mark-paid"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm">Mark paid</button></form>
-<form class="inline" method="post" action="/admin/order/{{o.id}}/cancel"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ghost">Cancel</button></form>{% endif %}
-{% if o.status=='disputed' %}<form class="inline" method="post" action="/admin/order/{{o.id}}/complete"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Side with seller</button></form>{% endif %}
-{% if o.status in ('paid','delivered','disputed') %}<form class="inline" method="post" action="/admin/order/{{o.id}}/refund"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm bad">Refund</button></form>{% endif %}
-{% if o.payout_status=='held' and o.payout_release_at <= now %}<form class="inline" method="post" action="/admin/order/{{o.id}}/release"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Release payout</button></form>{% endif %}
-</td></tr>{% endfor %}</table></div>
-<h2>Disputes</h2>{% for d in disputes %}<div class="card" style="margin-bottom:.6rem"><b>Order #{{d.order_id}} · {{d.title}}</b> <span class="tag">{{d.status}}</span><p>{{d.reason}}</p>
-{% if d.status=='open' %}<form method="post" action="/admin/dispute/{{d.id}}/resolve"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input name="resolution" placeholder="Decision" required><button class="sm">Mark resolved</button></form>{% else %}<p class="mut">{{d.resolution}}</p>{% endif %}</div>
-{% else %}<p class="mut">None</p>{% endfor %}<h2>Users</h2><form method="get"><input name="u" value="{{term}}" placeholder="Search name or phone"></form>
-<div class="scroll"><table><tr><th>Name</th><th>Phone</th><th>Role</th><th></th></tr>{% for x in users %}<tr><td>{{x.name}}</td><td>{{x.phone}}</td><td>{{x.role}}{% if x.banned %} · banned{% endif %}</td><td>{% if x.id!=user.id %}<form class="inline" method="post" action="/admin/user/{{x.id}}/{{'unban' if x.banned else 'ban'}}"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm {{'ok' if x.banned else 'bad'}}">{{'Unban' if x.banned else 'Ban'}}</button></form>{% endif %}</td></tr>{% endfor %}</table></div>{% endblock %}
-'''
-
-TEMPLATES["auth.html"] = r'''{% extends "base.html" %}{% block body %}
-<div class="card" style="max-width:430px;margin:1.5rem auto"><div style="text-align:center;font-size:2.4rem">{{'✨' if mode=='register' else '🔑'}}</div>
-<h2 style="text-align:center;margin:.2rem 0">{{'Create your account' if mode=='register' else 'Welcome back'}}</h2>
-<p class="mut" style="text-align:center">{{'Free. Takes 20 seconds.' if mode=='register' else 'Login with your phone number.'}}</p>
-<form method="post"><input type="hidden" name="csrf" value="{{csrf_token()}}">
-{% if mode=='register' %}<label>Your name</label><input name="name" required autocomplete="name">{% endif %}
-<label>Phone number</label><input name="phone" inputmode="tel" placeholder="0977123456" required autocomplete="tel">
-<label>Password</label><input name="password" type="password" required autocomplete="{{'new-password' if mode=='register' else 'current-password'}}">
-<button>{{'Create account' if mode=='register' else 'Login'}}</button></form>
-<p class="mut" style="text-align:center;margin-bottom:0">{% if mode=='register' %}Already have an account? <a href="/login">Login</a>{% else %}New here? <a href="/register">Create an account</a>{% endif %}</p></div>{% endblock %}
-'''
-
 TEMPLATES["base.html"] = r'''<!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0c16">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎮</text></svg>">
-<title>{% block title %}GameMarket · Safe game accounts in Zambia{% endblock %}</title>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090713">
+<title>{% block title %}ZedGames | Zambia Gaming Marketplace{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0a0c16;--card:#141829;--card2:#1a1f36;--line:#262c49;--tx:#eef0fa;--mut:#8e96b8;--acc:#7c5cff;--acc2:#22d3ee;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b;--r:16px}
-*{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--tx);background-color:var(--bg);background-image:radial-gradient(900px 480px at 88% -8%,#3a22a055,transparent),radial-gradient(700px 420px at -8% 6%,#0e6a8a44,transparent);background-repeat:no-repeat;min-height:100vh;padding-bottom:76px}
-a{color:#a99bff;text-decoration:none}a:hover{color:#c9c0ff}
-.wrap{max-width:1100px;margin:0 auto;padding:0 1rem}
-.top{position:sticky;top:0;z-index:20;background:rgba(10,12,22,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-.bar{display:flex;align-items:center;justify-content:space-between;height:62px;gap:1rem}
-.logo{font-size:1.25rem;font-weight:700;color:var(--tx);letter-spacing:-.02em}.logo b{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.links{display:flex;align-items:center;gap:.4rem}.links a{color:var(--mut);padding:.45rem .8rem;border-radius:99px;font-size:.95rem}.links a:hover{color:var(--tx);background:#ffffff0d}
-.links .cta{color:#fff;background:linear-gradient(135deg,var(--acc),#5b8cff);font-weight:600;box-shadow:0 6px 18px #7c5cff55}
-main{padding:1.2rem 0 2rem}
-h1,h2,h3{line-height:1.2;letter-spacing:-.02em}h2{font-size:1.5rem;margin:1.6rem 0 .8rem}
-.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--r);padding:1.1rem}
-.mut{color:var(--mut);font-size:.92rem}.price{font-weight:800;font-size:1.15rem}
-input,select,textarea,button{font:inherit;width:100%;padding:.8rem .9rem;margin:.3rem 0 .85rem;border-radius:12px;border:1px solid var(--line);background:#0c0f1d;color:var(--tx);outline:none;transition:.15s}
-input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px #7c5cff33}
-label{font-size:.88rem;color:var(--mut)}
-button,.btn{background:linear-gradient(135deg,var(--acc),#5b8cff);border:0;color:#fff;font-weight:600;cursor:pointer;display:inline-block;text-align:center;padding:.8rem 1.2rem;border-radius:12px;box-shadow:0 8px 22px #7c5cff44}
-button:hover,.btn:hover{transform:translateY(-1px);color:#fff;filter:brightness(1.08)}
-.btn.sm,button.sm{width:auto;padding:.4rem .8rem;margin:.1rem;font-size:.85rem;box-shadow:none;border-radius:10px}
-.bad{background:linear-gradient(135deg,#ef4444,#b91c1c)}.ok{background:linear-gradient(135deg,#22c55e,#15803d)}.ghost{background:transparent;border:1px solid var(--line);box-shadow:none;color:var(--tx)}
-.flash{background:#3a1d2a;border:1px solid #7f2a3f;color:#ffd5dc;padding:.8rem 1rem;border-radius:12px;margin-bottom:1rem}
-.tag{display:inline-block;padding:.15rem .7rem;border-radius:99px;background:#262c49;font-size:.8rem;color:#cfd4ee}
-.badge{display:inline-block;padding:.15rem .7rem;border-radius:99px;font-size:.78rem;font-weight:600;background:#262c49;color:#cfd4ee;text-transform:capitalize}
-.s-awaiting_payment{background:#f59e0b22;color:#fbbf24}.s-paid,.s-delivered{background:#22d3ee22;color:#67e8f9}.s-completed{background:#22c55e22;color:#4ade80}.s-disputed{background:#ef444422;color:#f87171}.s-refunded,.s-cancelled{background:#64748b33;color:#94a3b8}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:1rem}
-.hero{padding:2.2rem 0 1rem;text-align:center}
-.pill{display:inline-block;padding:.3rem .9rem;border:1px solid var(--line);border-radius:99px;font-size:.85rem;color:var(--mut);background:#ffffff08}
-.hero h1{font-size:clamp(2rem,6vw,3.4rem);margin:.9rem auto .6rem;max-width:760px;font-weight:800}
-.hero h1 em{font-style:normal;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero p{max-width:560px;margin:0 auto 1.2rem;color:var(--mut);font-size:1.05rem}
-.hsearch{display:flex;gap:.5rem;max-width:620px;margin:0 auto}.hsearch input,.hsearch button{margin:0;padding:1rem}.hsearch button{width:auto}
-.chips{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin:1.1rem 0}.chips span{font-size:.85rem;padding:.35rem .8rem;border-radius:99px;background:#ffffff0a;border:1px solid var(--line)}
-.stats{display:flex;justify-content:center;gap:2rem;flex-wrap:wrap;margin-top:1rem}.stats div{color:var(--mut);font-size:.85rem}.stats b{display:block;font-size:1.6rem;color:var(--tx)}
-.tiles{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1.2rem 0}
-.tile{display:flex;flex-direction:column;gap:.2rem;padding:1.3rem;border-radius:var(--r);color:#fff;position:relative;overflow:hidden;min-height:120px;transition:.2s}.tile:hover{transform:translateY(-3px);color:#fff}
-.tile .emo{font-size:2.2rem}.tile b{font-size:1.2rem}.tile small{opacity:.85}
-.codm,.ph.codm{background:linear-gradient(135deg,#ef4444,#7f1d1d)}.pubg,.ph.pubg{background:linear-gradient(135deg,#f59e0b,#92400e)}
-.lc{display:block;background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;color:var(--tx);transition:.2s}.lc:hover{transform:translateY(-4px);border-color:#4b3fb3;box-shadow:0 14px 34px #00000066;color:var(--tx)}
-.thumb{position:relative;aspect-ratio:16/10;background:#0c0f1d}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:3rem}.ph.big{aspect-ratio:16/10;border-radius:var(--r);font-size:5rem}
-.gt{position:absolute;left:.6rem;top:.6rem;background:#000a;backdrop-filter:blur(6px);padding:.15rem .6rem;border-radius:99px;font-size:.75rem}
-.lb{padding:.8rem .9rem}.lb h3{margin:0 0 .5rem;font-size:1rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.row{display:flex;justify-content:space-between;align-items:center;gap:.5rem}.ver{font-size:.78rem;color:var(--mut)}
-.steps3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem}.steps3 .card b{font-size:1.5rem;display:block}
-.banner{margin:2rem 0;padding:1.6rem;border-radius:var(--r);background:linear-gradient(135deg,#3b2bb0,#0e7490);text-align:center}.banner h3{margin:0 0 .4rem;font-size:1.3rem}.banner .btn{background:#fff;color:#1a1f36;box-shadow:none;margin-top:.6rem}
-.filters{display:flex;gap:.5rem;margin:.6rem 0;flex-wrap:wrap}.filters a{padding:.4rem 1rem;border:1px solid var(--line);border-radius:99px;color:var(--mut)}.filters a.on{background:var(--acc);color:#fff;border-color:var(--acc)}
-.detail{display:grid;gap:1.2rem}.buybox{position:sticky;top:78px;align-self:start}
-.bigprice{font-size:2.1rem;font-weight:800;margin:.2rem 0 .8rem}
-.seller{display:flex;gap:.8rem;align-items:center;padding:.7rem;border-radius:12px;background:#0c0f1d;margin-bottom:1rem}
-.avatar{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--acc),var(--acc2));display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;flex:none}
-.safe{list-style:none;padding:0;margin:1rem 0 0;font-size:.9rem;color:var(--mut)}.safe li{padding:.3rem 0}
-.stepper{display:flex;gap:.3rem;margin:1rem 0 1.4rem}.step{flex:1;text-align:center;font-size:.75rem;color:var(--mut)}.step i{display:flex;width:30px;height:30px;margin:0 auto .3rem;border-radius:50%;background:#262c49;align-items:center;justify-content:center;font-style:normal;font-weight:700}
-.step.done{color:var(--tx)}.step.done i{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff}
-.chat{max-height:380px;overflow:auto;display:flex;flex-direction:column;gap:.4rem;margin-bottom:.6rem}
-.msg{max-width:82%;padding:.55rem .8rem;border-radius:14px;background:#222845;align-self:flex-start}.msg.mine{align-self:flex-end;background:#3b2fa0}.msg b{font-size:.75rem;opacity:.7}
-.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r)}table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:.65rem .8rem;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{color:var(--mut);font-weight:500;background:#0e1122}
-form.inline{display:inline}form.inline input{width:auto;display:inline;margin:0;padding:.35rem .6rem}
-footer{border-top:1px solid var(--line);padding:1.6rem 0;color:var(--mut);font-size:.88rem;text-align:center}
+:root{
+--bg:#090713;--surface:#110e1e;--surface2:#181329;--surface3:#211a36;
+--border:#302646;--text:#f6f2ff;--muted:#a59ab9;
+--purple:#9561ff;--purple2:#7038eb;--pink:#d45cff;
+--green:#37d99a;--red:#ff5575;--yellow:#ffc45c;
+--radius:18px;--shadow:0 18px 50px #0005;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+margin:0;background:var(--bg);color:var(--text);
+font-family:'DM Sans',sans-serif;font-size:15px;line-height:1.6;
+min-height:100vh;padding-bottom:35px;
+background-image:radial-gradient(ellipse at 80% 0%,#5725a322,transparent 38%),
+radial-gradient(ellipse at 0% 35%,#39156b18,transparent 35%);
+}
+a{color:#c2a5ff;text-decoration:none;transition:.2s}
+a:hover{color:white}
+.wrap{width:min(1160px,calc(100% - 36px));margin:auto}
+.top{
+position:sticky;top:0;z-index:50;background:#090713eF;
+backdrop-filter:blur(18px);border-bottom:1px solid #ffffff12;
+}
+.bar{height:76px;display:flex;align-items:center;justify-content:space-between;gap:20px}
+.logo{display:flex;align-items:center;gap:10px;color:white;font-family:'Space Grotesk',sans-serif;font-size:23px;font-weight:700;letter-spacing:-1px}
+.logo-icon{width:39px;height:39px;border-radius:13px;background:linear-gradient(135deg,var(--purple),var(--pink));display:grid;place-items:center;box-shadow:0 5px 24px #9561ff55}
+.logo b{color:#b995ff}
+.links{display:flex;align-items:center;gap:7px}
+.links a{color:var(--muted);font-size:14px;padding:10px 13px;border-radius:11px}
+.links a:hover{color:white;background:#ffffff0b}
+.links .cta,.btn.primary{
+background:linear-gradient(135deg,var(--purple),var(--purple2));
+color:white;font-weight:700;box-shadow:0 7px 24px #7038eb40;
+}
+.links .cta:hover,.btn.primary:hover{filter:brightness(1.15);transform:translateY(-2px)}
+main{padding:32px 0 60px;min-height:70vh}
+h1,h2,h3,h4{font-family:'Space Grotesk',sans-serif;line-height:1.25;letter-spacing:-.5px}
+h1{font-size:clamp(30px,5vw,54px)}
+h2{font-size:24px;margin:28px 0 16px}
+h3{font-size:18px}
+p{margin-top:0}
+.mut{color:var(--muted);font-size:13px}
+.card{
+background:linear-gradient(145deg,#1b1530,#110e1e 75%);
+border:1px solid var(--border);border-radius:var(--radius);
+padding:22px;box-shadow:0 10px 30px #0002;
+}
+.card:hover{border-color:#6744a1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:18px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.price{font-size:19px;font-weight:800;color:#d6baff}
+.tag,.badge,.pill{
+display:inline-flex;align-items:center;gap:5px;
+padding:5px 10px;border-radius:99px;font-size:11px;font-weight:700;
+background:#9561ff20;color:#c9adff;border:1px solid #9561ff35;
+}
+.badge{text-transform:capitalize}
+.s-awaiting_payment{background:#ffc45c18;color:var(--yellow)}
+.s-paid,.s-delivered{background:#9561ff20;color:#c5a5ff}
+.s-completed{background:#37d99a18;color:var(--green)}
+.s-disputed{background:#ff557518;color:var(--red)}
+.s-refunded,.s-cancelled{background:#ffffff10;color:var(--muted)}
+input,select,textarea{
+display:block;width:100%;padding:13px 15px;margin:7px 0 17px;
+border:1px solid var(--border);border-radius:12px;
+background:#0c0916;color:white;font:inherit;outline:none;
+transition:.2s;
+}
+input:focus,select:focus,textarea:focus{
+border-color:var(--purple);box-shadow:0 0 0 3px #9561ff20;
+}
+input::placeholder,textarea::placeholder{color:#706580}
+input[type=file]{font-size:13px}
+label{font-size:13px;color:#c7bad9;font-weight:600}
+button,.btn{
+display:inline-flex;align-items:center;justify-content:center;gap:8px;
+padding:12px 18px;border:0;border-radius:12px;
+background:linear-gradient(135deg,var(--purple),var(--purple2));
+color:white;font:inherit;font-weight:700;cursor:pointer;
+transition:.2s;box-shadow:0 7px 22px #7038eb30;
+}
+button:hover,.btn:hover{transform:translateY(-2px);filter:brightness(1.12);color:white}
+button.sm,.btn.sm{padding:7px 11px;font-size:12px;width:auto}
+button.bad,.btn.bad{background:linear-gradient(135deg,#ff5575,#b72d54)}
+button.ok,.btn.ok{background:linear-gradient(135deg,#22c88b,#138a69)}
+button.ghost,.btn.ghost{background:#ffffff08;border:1px solid var(--border);box-shadow:none;color:#ddd}
+form.inline{display:inline}
+form.inline input{display:inline-block;width:auto}
+.flash{padding:14px 17px;background:#54213a;border:1px solid #a33c69;border-radius:13px;margin-bottom:18px;color:#ffd9e7}
+.hero{
+position:relative;overflow:hidden;text-align:center;padding:65px 24px 48px;
+border:1px solid #ffffff12;border-radius:27px;
+background:linear-gradient(125deg,#1c1033,#160f27 50%,#25113d);
+box-shadow:var(--shadow);
+}
+.hero:before{content:"";position:absolute;width:350px;height:350px;background:#8d4dff22;filter:blur(90px);top:-180px;right:-70px}
+.hero:after{content:"";position:absolute;width:300px;height:300px;background:#d45cff15;filter:blur(90px);bottom:-190px;left:-80px}
+.hero>*{position:relative;z-index:1}
+.hero .pill{margin-bottom:18px}
+.hero h1{max-width:780px;margin:12px auto;font-size:clamp(34px,6vw,61px)}
+.gradient{background:linear-gradient(90deg,#b48aff,#ed8cff);background-clip:text;-webkit-background-clip:text;color:transparent}
+.hero p{max-width:610px;margin:15px auto 25px;color:#b9adc9;font-size:16px}
+.hsearch{max-width:650px;margin:25px auto 15px;display:flex;gap:10px;padding:7px;background:#090713;border:1px solid #ffffff18;border-radius:15px}
+.hsearch input{margin:0;border:0;background:transparent;box-shadow:none}
+.hsearch button{white-space:nowrap}
+.chips{display:flex;justify-content:center;gap:9px;flex-wrap:wrap;margin:22px 0}
+.chips span{font-size:12px;padding:7px 12px;border:1px solid #ffffff17;border-radius:99px;color:#c4b5d6;background:#ffffff06}
+.stats{display:flex;justify-content:center;gap:50px;flex-wrap:wrap;margin-top:30px}
+.stats div{font-size:12px;color:var(--muted)}
+.stats b{display:block;font-family:'Space Grotesk';font-size:25px;color:white}
+.section-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:30px 0 15px}
+.section-head h2{margin:0}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:22px 0}
+.tile{
+min-height:150px;display:flex;flex-direction:column;justify-content:center;
+padding:24px;border-radius:19px;position:relative;overflow:hidden;color:white;
+border:1px solid #ffffff18;transition:.2s;
+}
+.tile:hover{transform:translateY(-4px);color:white;filter:brightness(1.1)}
+.tile b{font:700 24px 'Space Grotesk'}
+.tile small{color:#ffffffb5}
+.tile .emo{font-size:30px}
+.codm{background:linear-gradient(125deg,#4c1c5e,#a33d65)}
+.pubg{background:linear-gradient(125deg,#6b3914,#bd7a27)}
+.lc{background:#151022;border:1px solid var(--border);border-radius:17px;overflow:hidden;color:white;transition:.22s;display:block}
+.lc:hover{transform:translateY(-5px);border-color:var(--purple);box-shadow:0 15px 35px #0006;color:white}
+.thumb{height:180px;position:relative;background:#211832;overflow:hidden}
+.thumb img{width:100%;height:100%;object-fit:cover;transition:.4s}
+.lc:hover .thumb img{transform:scale(1.05)}
+.ph{height:100%;display:grid;place-items:center;font-size:54px}
+.gt{position:absolute;top:12px;left:12px;background:#090713d9;border:1px solid #ffffff25;border-radius:99px;padding:5px 10px;font-size:11px;font-weight:700}
+.lb{padding:16px}
+.lb h3{font-size:16px;margin:0 0 13px;min-height:40px}
+.ver{font-size:11px;color:var(--muted)}
+.banner{margin:35px 0;padding:35px;text-align:center;border-radius:22px;background:linear-gradient(120deg,#412079,#702e9c);border:1px solid #ffffff18}
+.banner h3{font-size:25px;margin:0 0 8px}
+.banner p{color:#e0d0f3}
+.banner .btn{background:white;color:#4b267c;box-shadow:none}
+.steps3{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}
+.steps3 .card b{font-size:27px;color:#b995ff}
+.steps3 h3{margin:10px 0}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:17px 0}
+.filters a{padding:8px 14px;border-radius:99px;background:#ffffff07;border:1px solid var(--border);color:var(--muted);font-size:12px}
+.filters a.on,.filters a:hover{background:#9561ff25;color:white;border-color:var(--purple)}
+.detail{display:grid;grid-template-columns:1.45fr 1fr;gap:24px}
+.detail-image{width:100%;max-height:470px;object-fit:cover;border-radius:18px;border:1px solid var(--border)}
+.buybox{position:sticky;top:95px;align-self:start}
+.bigprice{font:700 34px 'Space Grotesk';color:#d5b7ff;margin:15px 0}
+.seller{display:flex;gap:12px;align-items:center;background:#0b0815;padding:13px;border:1px solid var(--border);border-radius:14px;margin:18px 0}
+.avatar{height:43px;width:43px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--purple),var(--pink));font-weight:800}
+.safe{padding:0;list-style:none;color:var(--muted);font-size:13px}
+.safe li{padding:8px 0;border-bottom:1px solid #ffffff0b}
+.stepper{display:flex;gap:7px;margin:25px 0}
+.step{flex:1;text-align:center;font-size:11px;color:var(--muted)}
+.step i{width:31px;height:31px;margin:0 auto 7px;border-radius:50%;background:#29213b;display:grid;place-items:center;font-style:normal}
+.step.done{color:white}
+.step.done i{background:linear-gradient(135deg,var(--purple),var(--pink))}
+.chat{max-height:350px;overflow:auto;display:flex;flex-direction:column;gap:9px;margin:15px 0}
+.msg{max-width:82%;padding:12px 15px;border-radius:14px;background:#211a32;align-self:flex-start;border:1px solid #ffffff0b}
+.msg.mine{align-self:flex-end;background:#42267c}
+.scroll{overflow-x:auto;border:1px solid var(--border);border-radius:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:13px 14px;text-align:left;border-bottom:1px solid #ffffff0c;white-space:nowrap}
+th{color:var(--muted);background:#0d0a17;font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+tr:hover td{background:#ffffff04}
+.auth-card{max-width:470px;margin:30px auto}
+.auth-brand{text-align:center;margin-bottom:22px}
+.auth-brand .logo{justify-content:center}
 .tabs{display:none}
-@media(min-width:760px){.two{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem}.detail{grid-template-columns:1.4fr 1fr}.tiles{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}}
-@media(max-width:759px){.links a:not(.cta){display:none}body{padding-bottom:84px}.hsearch{flex-direction:column}.hsearch button{width:100%}
-.tabs{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:30;background:rgba(14,17,34,.94);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:.4rem .2rem calc(.4rem + env(safe-area-inset-bottom,0px))}
-.tabs a{flex:1;text-align:center;font-size:.72rem;color:var(--mut);padding:.2rem}.tabs a span{display:block;font-size:1.3rem;line-height:1.2}.tabs a:hover{color:var(--tx)}}
-</style></head><body>
-<header class="top"><div class="wrap bar"><a class="logo" href="/">🎮 Game<b>Market</b></a>
-<nav class="links"><a href="/">Browse</a>
-{% if user %}<a href="/my">My orders</a>{% if user.role=='admin' %}<a href="/admin">Admin</a>{% endif %}<a href="/account">Account</a><a href="/logout">Logout</a>
-{% if is_approved %}<a class="cta" href="/sell/new">+ Post account</a>{% else %}<a class="cta" href="/sell/apply">Become a seller</a>{% endif %}
-{% else %}<a href="/login">Login</a><a class="cta" href="/register">Sign up free</a>{% endif %}</nav></div></header>
-<main class="wrap">{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{% block body %}{% endblock %}</main>
-<footer><div class="wrap">🔒 Escrow-protected game account trading · Made in Zambia 🇿🇲</div></footer>
-<nav class="tabs"><a href="/"><span>🏠</span>Browse</a>
-{% if user %}<a href="{{'/sell/new' if is_approved else '/sell/apply'}}"><span>➕</span>Sell</a><a href="/my"><span>🧾</span>Orders</a>{% if user.role=='admin' %}<a href="/admin"><span>🛠</span>Admin</a>{% endif %}<a href="/account"><span>👤</span>Account</a>
-{% else %}<a href="/login"><span>🔑</span>Login</a><a href="/register"><span>✨</span>Sign up</a>{% endif %}</nav>
-</body></html>
-'''
-
-TEMPLATES["error.html"] = r'''{% extends "base.html" %}{% block body %}<div class="card" style="max-width:480px;margin:auto;text-align:center"><h2>{{msg}}</h2><a class="btn" href="/">Go home</a></div>{% endblock %}
+footer{border-top:1px solid #ffffff12;padding:28px 0;color:var(--muted);font-size:12px;text-align:center}
+@media(max-width:800px){
+.bar{height:66px}.links a:not(.cta){display:none}
+.detail{grid-template-columns:1fr}.buybox{position:static}
+.steps3{grid-template-columns:1fr}
+.stats{gap:25px}
+}
+@media(max-width:560px){
+.wrap{width:calc(100% - 24px)}
+main{padding-top:20px}
+.hero{padding:42px 16px 32px}
+.hero h1{font-size:37px}
+.tiles{gap:10px}
+.tile{padding:16px;min-height:125px}
+.tile b{font-size:20px}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.thumb{height:125px}
+.lb{padding:11px}
+.lb h3{font-size:13px;min-height:35px}
+.price{font-size:15px}
+.ver{font-size:10px}
+.card{padding:17px}
+.hsearch{flex-direction:column;background:transparent;border:0;padding:0}
+.hsearch input{background:#0c0916;border:1px solid var(--border)}
+.hsearch button{width:100%}
+.tabs{
+display:flex;position:fixed;bottom:0;left:0;right:0;z-index:60;
+background:#100c1df5;backdrop-filter:blur(18px);
+border-top:1px solid var(--border);padding:9px 5px calc(9px + env(safe-area-inset-bottom));
+}
+.tabs a{flex:1;text-align:center;font-size:10px;color:var(--muted)}
+.tabs a span{display:block;font-size:19px;line-height:1.4}
+body{padding-bottom:85px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+<div class="wrap bar">
+<a class="logo" href="/"><span class="logo-icon">🎮</span>Zed<b>Games</b></a>
+<nav class="links">
+<a href="/">Marketplace</a>
+{% if user %}
+<a href="/my">My dashboard</a>
+{% if user.role=='admin' %}<a href="/admin">Admin</a>{% endif %}
+<a href="/account">Account</a>
+<a href="/logout">Logout</a>
+{% if is_approved %}<a class="cta" href="/sell/new">+ Sell account</a>
+{% else %}<a class="cta" href="/sell/apply">Become a seller</a>{% endif %}
+{% else %}
+<a href="/login">Login</a><a class="cta" href="/register">Join ZedGames</a>
+{% endif %}
+</nav>
+</div>
+</header>
+<main class="wrap">
+{% for m in get_flashed_messages() %}<div class="flash">✦ {{m}}</div>{% endfor %}
+{% block body %}{% endblock %}
+</main>
+<footer>
+<div class="wrap">
+<strong style="color:white;font-family:'Space Grotesk'">ZedGames</strong>
+<p>Built for gamers in Zambia 🇿🇲</p>
+<p>Trade responsibly. Always verify account details before completing a transaction.</p>
+</div>
+</footer>
+<nav class="tabs">
+<a href="/"><span>⌂</span>Explore</a>
+{% if user %}
+<a href="{{'/sell/new' if is_approved else '/sell/apply'}}"><span>＋</span>Sell</a>
+<a href="/my"><span>▤</span>Orders</a>
+{% if user.role=='admin' %}<a href="/admin"><span>⚙</span>Admin</a>{% endif %}
+<a href="/account"><span>◉</span>Account</a>
+{% else %}
+<a href="/login"><span>↪</span>Login</a>
+<a href="/register"><span>＋</span>Join</a>
+{% endif %}
+</nav>
+</body>
+</html>
 '''
 
 TEMPLATES["home.html"] = r'''{% extends "base.html" %}{% block body %}
-{% macro card(l) %}<a class="lc" href="/listing/{{l.id}}"><div class="thumb">{% if l.image_key %}<img src="{{file_url(l.image_key,3600)}}" alt="" loading="lazy">{% else %}<div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}">{{'🎯' if l.game=='CODM' else '🪖'}}</div>{% endif %}<span class="gt">{{l.game}}</span></div>
-<div class="lb"><h3>{{l.title}}</h3><div class="row"><span class="price">K{{'%.2f'|format(l.price)}}</span><span class="ver">✔ {{l.seller_name}}{% if l.rating|float>0 %} · ⭐ {{l.rating}}{% endif %}</span></div></div></a>{% endmacro %}
+{% macro card(l) %}
+<a class="lc" href="/listing/{{l.id}}">
+<div class="thumb">
+{% if l.image_key %}<img src="{{file_url(l.image_key,3600)}}" alt="{{l.title}}" loading="lazy">
+{% else %}<div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}">{{'🎯' if l.game=='CODM' else '🪖'}}</div>{% endif %}
+<span class="gt">{{l.game}}</span>
+</div>
+<div class="lb">
+<h3>{{l.title}}</h3>
+<div class="row"><span class="price">K{{'%.2f'|format(l.price)}}</span>
+<span class="ver">⭐ {{l.rating}}</span></div>
+<div class="ver" style="margin-top:9px">Seller: {{l.seller_name}}</div>
+</div></a>
+{% endmacro %}
 {% set browsing = game or term or lo or hi or page>1 %}
 {% if not browsing %}
-<section class="hero"><span class="pill">🇿🇲 Built for Zambian gamers</span>
-<h1>Buy &amp; sell game accounts <em>without the scam stress</em></h1>
-<p>Every seller is ID-checked. Your money stays locked in escrow until you confirm the account is really yours.</p>
-<form method="get" class="hsearch"><input name="q" placeholder="Search CODM, PUBG, legendary, level 150…"><button>Search</button></form>
-<div class="chips"><span>🔒 Escrow protection</span><span>✔ ID-verified sellers</span><span>⏱ 3-day safety window</span><span>⚖️ Dispute help</span></div>
-<div class="stats"><div><b>{{stats.sellers}}</b>verified sellers</div><div><b>{{stats.active}}</b>accounts for sale</div><div><b>{{stats.sales}}</b>safe sales done</div></div></section>
-<div class="tiles">{% for g in games %}<a class="tile {{'codm' if g=='CODM' else 'pubg'}}" href="/?game={{g}}"><span class="emo">{{'🎯' if g=='CODM' else '🪖'}}</span><b>{{g}}</b><small>{{counts.get(g,0)}} accounts</small></a>{% endfor %}</div>
+<section class="hero">
+<span class="pill">🇿🇲 THE GAMING MARKETPLACE</span>
+<h1>Your next gaming account is <span class="gradient">waiting for you.</span></h1>
+<p>Discover gaming accounts, explore listings and connect with sellers in Zambia. A marketplace built around gamers.</p>
+<form method="get" class="hsearch">
+<input name="q" placeholder="Search CODM, PUBG, legendary, rare skins...">
+<button>⌕ Explore accounts</button>
+</form>
+<div class="chips">
+<span>🎮 Gaming community</span><span>🇿🇲 Made for Zambia</span><span>⭐ Seller ratings</span>
+</div>
+<div class="stats">
+<div><b>{{stats.sellers}}</b>SELLERS</div>
+<div><b>{{stats.active}}</b>ACTIVE LISTINGS</div>
+<div><b>{{stats.sales}}</b>COMPLETED SALES</div>
+</div>
+</section>
+<h2>Explore games</h2>
+<div class="tiles">
+{% for g in games %}
+<a class="tile {{'codm' if g=='CODM' else 'pubg'}}" href="/?game={{g}}">
+<span class="emo">{{'🎯' if g=='CODM' else '🪖'}}</span>
+<b>{{g}}</b><small>{{counts.get(g,0)}} available listings →</small>
+</a>
+{% endfor %}
+</div>
 {% else %}
-<form method="get" class="two" style="margin-top:.4rem"><input name="q" value="{{term}}" placeholder="Search accounts…">
-<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.4rem"><input name="min" value="{{lo}}" placeholder="Min K" inputmode="numeric"><input name="max" value="{{hi}}" placeholder="Max K" inputmode="numeric">
-<select name="sort"><option value="new">Newest</option><option value="low" {{'selected' if sort=='low'}}>Cheapest</option><option value="high" {{'selected' if sort=='high'}}>Priciest</option></select></div>
-{% if game %}<input type="hidden" name="game" value="{{game}}">{% endif %}<button>Search</button></form>
-<div class="filters"><a href="/">✕ Clear</a>{% for g in games %}<a href="/?game={{g}}" class="{{'on' if game==g}}">{{g}}</a>{% endfor %}</div>
+<form method="get" class="card" style="margin-bottom:20px">
+<div class="two">
+<div><label>Search listings</label><input name="q" value="{{term}}" placeholder="Search accounts..."></div>
+<div class="two">
+<div><label>Minimum price</label><input name="min" value="{{lo}}" placeholder="K"></div>
+<div><label>Maximum price</label><input name="max" value="{{hi}}" placeholder="K"></div>
+</div></div>
+{% if game %}<input type="hidden" name="game" value="{{game}}">{% endif %}
+<label>Sort by</label>
+<select name="sort"><option value="new">Newest first</option><option value="low" {{'selected' if sort=='low'}}>Lowest price</option><option value="high" {{'selected' if sort=='high'}}>Highest price</option></select>
+<button>Apply filters</button>
+</form>
+<div class="filters"><a href="/">Clear filters</a>{% for g in games %}<a class="{{'on' if game==g}}" href="/?game={{g}}">{{g}}</a>{% endfor %}</div>
 {% endif %}
-<div class="row" style="margin-top:1rem"><h2 style="margin:.4rem 0">{{'Results' if browsing else 'Fresh listings'}}</h2><span class="mut">{{total}} account{{'' if total==1 else 's'}}</span></div>
-<div class="grid">{% for l in listings %}{{card(l)}}{% else %}<div class="card" style="grid-column:1/-1;text-align:center"><h3>Nothing here yet</h3><p class="mut">Try another search, or be the first verified seller to post.</p></div>{% endfor %}</div>
-{% if pages>1 %}<div class="filters" style="margin-top:1.2rem;justify-content:center;align-items:center">
-{% if page>1 %}<a href="?{{request.args|urlencode_without_page}}page={{page-1}}">← Prev</a>{% endif %}<span class="mut">Page {{page}} of {{pages}}</span>
-{% if page<pages %}<a href="?{{request.args|urlencode_without_page}}page={{page+1}}">Next →</a>{% endif %}</div>{% endif %}
+<div class="section-head"><h2>{{'Search results' if browsing else 'Recently listed accounts'}}</h2><span class="mut">{{total}} listings</span></div>
+<div class="grid">
+{% for l in listings %}{{card(l)}}
+{% else %}
+<div class="card" style="grid-column:1/-1;text-align:center;padding:45px">
+<div style="font-size:40px">🎮</div><h3>No accounts found</h3>
+<p class="mut">Try changing your search or check back later.</p>
+<a href="/" class="btn ghost">Browse all listings</a>
+</div>
+{% endfor %}
+</div>
+{% if pages>1 %}
+<div class="filters" style="justify-content:center;margin:25px">
+{% if page>1 %}<a href="?{{request.args|urlencode_without_page}}page={{page-1}}">← Previous</a>{% endif %}
+<span class="mut">Page {{page}} of {{pages}}</span>
+{% if page<pages %}<a href="?{{request.args|urlencode_without_page}}page={{page+1}}">Next →</a>{% endif %}
+</div>{% endif %}
 {% if not browsing %}
-<h2>How it stays safe</h2><div class="steps3">
-<div class="card"><b>1️⃣</b><h3>Pick an account</h3><p class="mut">Only ID-verified sellers can post. Check their rating and reviews first.</p></div>
-<div class="card"><b>2️⃣</b><h3>We hold your money</h3><p class="mut">You pay GameMarket, not the seller. The seller hands over the account.</p></div>
-<div class="card"><b>3️⃣</b><h3>Confirm &amp; done</h3><p class="mut">Happy? Confirm. Problem? Open a dispute. The seller is paid after a 3-day safety window.</p></div></div>
-<div class="banner"><h3>Got a game account to sell?</h3><div>Get verified once and reach buyers who trust the platform.</div><a class="btn" href="/sell/apply">Become a seller</a></div>
-{% endif %}{% endblock %}
+<h2>How ZedGames works</h2>
+<div class="steps3">
+<div class="card"><b>01</b><h3>Find your account</h3><p class="mut">Browse listings, compare prices and check seller ratings.</p></div>
+<div class="card"><b>02</b><h3>Place your order</h3><p class="mut">Follow the platform's order process and check the payment instructions carefully.</p></div>
+<div class="card"><b>03</b><h3>Complete the trade</h3><p class="mut">Check the account details and use the order process if you encounter a problem.</p></div>
+</div>
+<div class="banner"><h3>Have an account to sell?</h3><p>Apply to become a seller and start creating listings.</p><a class="btn" href="/sell/apply">Become a seller →</a></div>
+{% endif %}
+{% endblock %}
 '''
 
-TEMPLATES["kyc.html"] = r'''{% extends "base.html" %}{% block body %}
-<h2>{{s.name}} · {{s.phone}}</h2><p>NRC: {{s.nrc_number}} · <a href="{{s.facebook_url}}" target="_blank" rel="noopener">Facebook</a></p>
-<p class="mut">Links expire in 5 minutes. Private to admins.</p>
-<div class="two"><div><h3>NRC photo</h3><img src="{{file_url(s.nrc_photo_key)}}" style="width:100%"></div>
-<div><h3>Face photo</h3><img src="{{file_url(s.selfie_key)}}" style="width:100%"></div></div>
-<a href="/admin">← Back</a>{% endblock %}
+TEMPLATES["auth.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card auth-card">
+<div class="auth-brand"><div class="logo"><span class="logo-icon">🎮</span>Zed<b>Games</b></div></div>
+<div style="text-align:center">
+<div style="font-size:35px">{{'✨' if mode=='register' else '👋'}}</div>
+<h2 style="margin:10px 0">{{'Create your account' if mode=='register' else 'Welcome back'}}</h2>
+<p class="mut">{{'Join the Zambian gaming marketplace.' if mode=='register' else 'Login to continue to ZedGames.'}}</p>
+</div>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+{% if mode=='register' %}
+<label>Your name</label><input name="name" placeholder="Enter your name" required autocomplete="name">
+{% endif %}
+<label>Phone number</label><input name="phone" inputmode="tel" placeholder="0977123456" required autocomplete="tel">
+<label>Password</label><input name="password" type="password" placeholder="Enter password" required autocomplete="{{'new-password' if mode=='register' else 'current-password'}}">
+<button style="width:100%">{{'Create account →' if mode=='register' else 'Login →'}}</button>
+</form>
+<div style="text-align:center" class="mut">
+{% if mode=='register' %}Already have an account? <a href="/login">Login</a>
+{% else %}New to ZedGames? <a href="/register">Create an account</a>{% endif %}
+</div>
+</div>
+{% endblock %}
 '''
 
-TEMPLATES["listing.html"] = r'''{% extends "base.html" %}{% block title %}{{l.title}} · GameMarket{% endblock %}{% block body %}
-<p class="mut"><a href="/">← Back to browse</a></p>
-<div class="detail"><div>
-{% if l.image_key %}<img src="{{file_url(l.image_key,3600)}}" style="width:100%;border-radius:16px;display:block" alt="">{% else %}<div class="ph big {{'codm' if l.game=='CODM' else 'pubg'}}">{{'🎯' if l.game=='CODM' else '🪖'}}</div>{% endif %}
-<div class="card" style="margin-top:1rem"><h3 style="margin-top:0">About this account</h3><p style="white-space:pre-wrap">{{l.description or 'No description added.'}}</p></div></div>
-<aside class="card buybox"><span class="tag">{{l.game}}</span><h1 style="font-size:1.4rem;margin:.5rem 0">{{l.title}}</h1>
+TEMPLATES["account.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:580px;margin:auto">
+<span class="pill">YOUR PROFILE</span>
+<h2>Account settings</h2>
+<div class="seller">
+<div class="avatar">{{user.name[0]|upper}}</div>
+<div><b>{{user.name}}</b><div class="mut">{{user.phone}}</div></div>
+</div>
+<h3>Change password</h3>
+<p class="mut">Choose a strong password that you don't use on other websites.</p>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Current password</label><input name="old_password" type="password" required autocomplete="current-password">
+<label>New password</label><input name="new_password" type="password" required autocomplete="new-password">
+<button style="width:100%">Update password</button>
+</form>
+<a href="/my" class="btn ghost">Back to dashboard</a>
+</div>{% endblock %}
+'''
+
+TEMPLATES["error.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:550px;margin:50px auto;text-align:center;padding:45px">
+<div style="font-size:55px">⚠️</div>
+<h2>{{msg}}</h2>
+<p class="mut">Something prevented us from completing that request.</p>
+<a class="btn" href="/">Return to marketplace</a>
+</div>{% endblock %}
+'''
+
+TEMPLATES["listing.html"] = r'''{% extends "base.html" %}{% block title %}{{l.title}} | ZedGames{% endblock %}{% block body %}
+<p class="mut"><a href="/">← Back to marketplace</a></p>
+<div class="detail">
+<div>
+{% if l.image_key %}
+<img class="detail-image" src="{{file_url(l.image_key,3600)}}" alt="{{l.title}}">
+{% else %}
+<div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}" style="height:350px;border-radius:18px;font-size:80px">{{'🎯' if l.game=='CODM' else '🪖'}}</div>
+{% endif %}
+<div class="card" style="margin-top:18px">
+<span class="tag">{{l.game}}</span>
+<h3>About this account</h3>
+<p style="white-space:pre-wrap;color:#c6bad7">{{l.description or 'The seller has not added a description.'}}</p>
+</div>
+</div>
+<aside class="card buybox">
+<span class="pill">ACCOUNT LISTING</span>
+<h1 style="font-size:27px;margin:15px 0">{{l.title}}</h1>
 <div class="bigprice">K{{'%.2f'|format(l.price)}}</div>
-<div class="seller"><div class="avatar">{{l.seller_name[0]|upper}}</div><div><a href="/seller/{{l.seller_id}}"><b>{{l.seller_name}}</b></a> ✔ verified<br><span class="mut">⭐ {{rating.avg}} ({{rating.n}} reviews) · <a href="{{l.facebook_url}}" target="_blank" rel="noopener">Facebook</a></span></div></div>
-{% if user and user.id==l.seller_id and l.status=='active' %}<a class="btn" href="/sell/{{l.id}}/edit">Edit listing</a> <form class="inline" method="post" action="/sell/{{l.id}}/remove"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm bad">Remove</button></form>
-{% elif l.status=='active' %}{% if user %}<form method="post" action="/buy/{{l.id}}"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button>🔒 Buy securely</button></form>{% else %}<a class="btn" style="display:block" href="/login?next=/listing/{{l.id}}">Login to buy</a>{% endif %}
-{% else %}<span class="badge">{{l.status}}</span>{% endif %}
-<ul class="safe"><li>🔒 Your money is held by GameMarket, not the seller</li><li>✅ Seller is paid only after you confirm</li><li>⏱ 3-day safety window after you confirm</li><li>⚖️ One tap to open a dispute</li></ul></aside></div>{% endblock %}
+<div class="seller">
+<div class="avatar">{{l.seller_name[0]|upper}}</div>
+<div><a href="/seller/{{l.seller_id}}"><b>{{l.seller_name}}</b></a>
+<div class="mut">⭐ {{rating.avg}} · {{rating.n}} reviews</div>
+<a href="{{l.facebook_url}}" target="_blank" rel="noopener" class="mut">Seller Facebook profile ↗</a>
+</div>
+</div>
+{% if user and user.id==l.seller_id and l.status=='active' %}
+<a class="btn" href="/sell/{{l.id}}/edit">Edit listing</a>
+<form class="inline" method="post" action="/sell/{{l.id}}/remove"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm bad">Remove listing</button></form>
+{% elif l.status=='active' %}
+{% if user %}
+<form method="post" action="/buy/{{l.id}}"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button style="width:100%">Continue to order →</button></form>
+{% else %}
+<a class="btn" style="width:100%" href="/login?next=/listing/{{l.id}}">Login to continue</a>
+{% endif %}
+{% else %}
+<span class="badge">{{l.status}}</span>
+{% endif %}
+<ul class="safe">
+<li>🎮 Check all account details before purchasing</li>
+<li>⭐ Review seller ratings and feedback</li>
+<li>💬 Keep communication on the platform</li>
+<li>⚖️ Use the dispute process if available</li>
+</ul>
+</aside>
+</div>{% endblock %}
 '''
 
 TEMPLATES["my.html"] = r'''{% extends "base.html" %}{% block body %}
-{% if listings %}<div class="grid"><div class="card"><div class="mut">Payout on hold</div><div class="bigprice" style="font-size:1.6rem;margin:0">K{{'%.2f'|format(earn.held)}}</div></div><div class="card"><div class="mut">Paid out</div><div class="bigprice" style="font-size:1.6rem;margin:0">K{{'%.2f'|format(earn.released)}}</div></div></div>{% endif %}
-<h2>My orders</h2><div class="scroll"><table><tr><th>#</th><th>Item</th><th>Amount</th><th>Status</th></tr>
-{% for o in orders %}<tr><td><a href="/order/{{o.id}}">{{o.id}}</a></td><td>{{o.title}}</td><td>K{{'%.2f'|format(o.amount)}}</td><td><span class="badge s-{{o.status}}">{{o.status.replace('_',' ')}}</span></td></tr>{% else %}<tr><td colspan="4" class="mut">None yet</td></tr>{% endfor %}</table></div>
-{% if listings %}<h2>My listings</h2><div class="scroll"><table>{% for l in listings %}<tr><td><a href="/listing/{{l.id}}">{{l.title}}</a></td><td>K{{'%.2f'|format(l.price)}}</td><td>{{l.status}}</td><td>{% if l.status=='active' %}<a href="/sell/{{l.id}}/edit">Edit</a>{% endif %}</td></tr>{% endfor %}</table></div>{% endif %}{% endblock %}
-'''
-
-TEMPLATES["order.html"] = r'''{% extends "base.html" %}{% block body %}
-<h2 style="margin-top:.4rem">Order #{{o.id}} · {{o.title}}</h2>
-<p><span class="badge s-{{o.status}}">{{o.status.replace('_',' ')}}</span> &nbsp; <b>K{{'%.2f'|format(o.amount)}}</b> · buyer {{o.buyer_name}} · seller {{o.seller_name}}</p>
-{% set idx = {'awaiting_payment':1,'paid':2,'delivered':3,'completed':4,'disputed':2,'refunded':1,'cancelled':1}.get(o.status,1) %}
-{% if o.payout_status=='released' %}{% set idx = 5 %}{% endif %}
-<div class="stepper">{% for s in ['Ordered','Paid','Delivered','Confirmed','Seller paid'] %}<div class="step {{'done' if loop.index<=idx}}"><i>{{loop.index}}</i>{{s}}</div>{% endfor %}</div>
-{% if o.status=='awaiting_payment' %}<div class="card">💳 Payment is not live yet. An admin will mark this order as paid. Unpaid orders expire after 30 minutes.</div>{% endif %}
-{% if o.status=='paid' and user.id==o.seller_id %}<form method="post" action="/order/{{o.id}}/delivered"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="ok">📦 I have handed over the account</button></form>{% endif %}
-{% if o.status=='paid' and user.id==o.buyer_id %}<div class="card">✅ Payment received and held safely. Wait for the seller to hand over the account.</div>{% endif %}
-{% if o.status=='delivered' and user.id==o.buyer_id %}<form method="post" action="/order/{{o.id}}/confirm"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="ok">✅ I received the account and it works</button></form><p class="mut">No reply in 48 hours = auto-confirmed. Problem? Open a dispute below.</p>{% endif %}
-{% if o.status=='completed' %}<div class="card">🎉 Completed. Seller payout is held until {{o.payout_release_at.strftime('%d %b %Y')}}.</div>{% endif %}
-{% if dispute %}<div class="flash">⚖️ Dispute ({{dispute.status}}): {{dispute.reason}}{% if dispute.resolution %}<br>Decision: {{dispute.resolution}}{% endif %}</div>
-{% elif o.status in ('paid','delivered','completed') and o.payout_status!='released' %}
-<details style="margin:1rem 0"><summary class="mut" style="cursor:pointer">Problem with this order?</summary><form method="post" action="/order/{{o.id}}/dispute"><input type="hidden" name="csrf" value="{{csrf_token()}}"><textarea name="reason" rows="3" required placeholder="What went wrong?"></textarea><button class="bad">Open dispute</button></form></details>{% endif %}
-{% if o.status=='completed' and user.id==o.buyer_id %}{% if review %}<p class="mut">Your review: {{'⭐'*review.rating}} {{review.comment}}</p>{% else %}
-<div class="card" style="margin:1rem 0"><b>Rate this seller</b><form method="post" action="/order/{{o.id}}/review"><input type="hidden" name="csrf" value="{{csrf_token()}}"><select name="rating"><option value="5">⭐⭐⭐⭐⭐ Excellent</option><option value="4">⭐⭐⭐⭐ Good</option><option value="3">⭐⭐⭐ OK</option><option value="2">⭐⭐ Poor</option><option value="1">⭐ Bad</option></select><input name="comment" placeholder="Comment (optional)"><button>Submit review</button></form></div>{% endif %}{% endif %}
-<h3 id="chat">💬 Chat</h3><div class="chat">{% for m in msgs %}<div class="msg {{'mine' if m.sender_id==user.id}}"><b>{{m.name}}</b><br>{{m.body}}</div>{% else %}<p class="mut">No messages yet. Say hi!</p>{% endfor %}</div>
-<form method="post"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input name="body" placeholder="Type a message…" required><button>Send</button></form>{% endblock %}
-'''
-
-TEMPLATES["sell_apply.html"] = r'''{% extends "base.html" %}{% block body %}
-<div class="card" style="max-width:520px;margin:auto"><h2>Become a seller</h2>
-{% if rejected %}<div class="flash">Your last application was not approved. You can send it again.</div>{% endif %}
-<p class="mut">Sellers are checked by our team. Your NRC and photo are kept private and are only seen by admins.</p>
-<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf_token()}}">
-<label>Facebook profile link</label><input name="facebook_url" placeholder="https://facebook.com/yourname" required>
-<label>NRC number</label><input name="nrc_number" required>
-<label>Photo of your NRC</label><input type="file" name="nrc_photo" accept="image/*" required>
-<label>Clear photo of your face</label><input type="file" name="selfie" accept="image/*" capture="user" required>
-<button>Send for approval</button></form></div>{% endblock %}
-'''
-
-TEMPLATES["sell_edit.html"] = r'''{% extends "base.html" %}{% block body %}<div class="card" style="max-width:520px;margin:auto"><h2>Edit listing</h2><form method="post"><input type="hidden" name="csrf" value="{{csrf_token()}}">
-<label>Title</label><input name="title" value="{{l.title}}" required>
-<label>Description</label><textarea name="description" rows="4">{{l.description}}</textarea>
-<label>Price (K)</label><input name="price" type="number" step="0.01" min="1" value="{{l.price}}" required><button>Save</button></form></div>{% endblock %}
-'''
-
-TEMPLATES["sell_new.html"] = r'''{% extends "base.html" %}{% block body %}
-<div class="card" style="max-width:520px;margin:auto"><h2>Post an account</h2>
-<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf_token()}}">
-<label>Game</label><select name="game">{% for g in games %}<option>{{g}}</option>{% endfor %}</select>
-<label>Title</label><input name="title" placeholder="Legendary account, Level 150" required>
-<label>Description</label><textarea name="description" rows="4"></textarea>
-<label>Price (K)</label><input name="price" type="number" step="0.01" min="1" required>
-<label>Screenshot</label><input type="file" name="image" accept="image/*">
-<button>Post</button></form></div>{% endblock %}
-'''
-
-TEMPLATES["sell_status.html"] = r'''{% extends "base.html" %}{% block body %}<div class="card" style="max-width:520px;margin:auto">
-{% if status=='approved' %}<h2>You're an approved seller ✔</h2><a class="btn" href="/sell/new">Post an account</a>
-{% else %}<h2>Application received</h2><p>We are checking your details. You'll be able to post accounts once approved.</p>{% endif %}</div>{% endblock %}
+<span class="pill">YOUR DASHBOARD</span>
+<h1 style="font-size:34px">Welcome back, {{user.name}}.</h1>
+<p class="mut">Manage your orders and marketplace activity.</p>
+{% if listings %}
+<div class="grid" style="margin:22px 0">
+<div class="card"><div class="mut">Payout on hold</div><div class="bigprice" style="font-size:27px">K{{'%.2f'|format(earn.held)}}</div></div>
+<div class="card"><div class="mut">Paid out</div><div class="bigprice" style="font-size:27px">K{{'%.2f'|format(earn.released)}}</div></div>
+</div>
+{% endif %}
+<div class="section-head"><h2>My orders</h2><span class="mut">{{orders|length}} orders</span></div>
+<div class="scroll"><table>
+<tr><th>Order</th><th>Item</th><th>Amount</th><th>Status</th></tr>
+{% for o in orders %}
+<tr><td><a href="/order/{{o.id}}">#{{o.id}}</a></td><td>{{o.title}}</td><td>K{{'%.2f'|format(o.amount)}}</td><td><span class="badge s-{{o.status}}">{{o.status.replace('_',' ')}}</span></td></tr>
+{% else %}<tr><td colspan="4" class="mut">You haven't placed any orders yet.</td></tr>{% endfor %}
+</table></div>
+{% if listings %}
+<div class="section-head"><h2>My listings</h2><a class="btn sm" href="/sell/new">+ New listing</a></div>
+<div class="scroll"><table>
+<tr><th>Account</th><th>Price</th><th>Status</th><th>Action</th></tr>
+{% for l in listings %}
+<tr><td><a href="/listing/{{l.id}}">{{l.title}}</a></td><td>K{{'%.2f'|format(l.price)}}</td><td>{{l.status}}</td><td>{% if l.status=='active' %}<a href="/sell/{{l.id}}/edit">Edit</a>{% endif %}</td></tr>
+{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}
 '''
 
 TEMPLATES["seller.html"] = r'''{% extends "base.html" %}{% block body %}
-<h2>{{s.name}} ✔ verified seller</h2>
-<p>⭐ {{rating.avg}} ({{rating.n}} reviews) · {{sold}} completed sales · <a href="{{s.facebook_url}}" target="_blank" rel="noopener">Facebook</a></p>
-<h3>Active listings</h3><div class="grid">{% for l in listings %}<a class="card" href="/listing/{{l.id}}" style="color:inherit"><span class="tag">{{l.game}}</span><h3>{{l.title}}</h3><div class="price">K{{'%.2f'|format(l.price)}}</div></a>{% else %}<p class="mut">Nothing listed right now.</p>{% endfor %}</div>
-<h3>Reviews</h3>{% for r in reviews %}<div class="msg"><b>{{r.buyer_name}}</b> · {{'⭐'*r.rating}}<br>{{r.comment}}</div>{% else %}<p class="mut">No reviews yet.</p>{% endfor %}{% endblock %}
+<div class="card">
+<div class="row">
+<div><span class="pill">SELLER PROFILE</span><h1 style="font-size:30px">{{s.name}}</h1>
+<p class="mut">⭐ {{rating.avg}} average rating · {{rating.n}} reviews · {{sold}} completed sales</p></div>
+<div class="avatar" style="width:65px;height:65px;font-size:25px">{{s.name[0]|upper}}</div>
+</div>
+<a class="btn ghost" href="{{s.facebook_url}}" target="_blank" rel="noopener">Facebook profile ↗</a>
+</div>
+<div class="section-head"><h2>Active listings</h2></div>
+<div class="grid">
+{% for l in listings %}
+<a class="lc" href="/listing/{{l.id}}">
+<div class="thumb"><div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}">{{'🎯' if l.game=='CODM' else '🪖'}}</div><span class="gt">{{l.game}}</span></div>
+<div class="lb"><h3>{{l.title}}</h3><span class="price">K{{'%.2f'|format(l.price)}}</span></div>
+</a>
+{% else %}<p class="mut">No active listings right now.</p>{% endfor %}
+</div>
+<h2>Buyer reviews</h2>
+{% for r in reviews %}
+<div class="card" style="margin-bottom:10px"><b>{{r.buyer_name}}</b><span class="tag">{{'⭐'*r.rating}}</span><p class="mut" style="margin:8px 0 0">{{r.comment}}</p></div>
+{% else %}<p class="mut">No reviews yet.</p>{% endfor %}
+{% endblock %}
+'''
+
+TEMPLATES["sell_apply.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:650px;margin:auto">
+<span class="pill">SELLER REGISTRATION</span>
+<h1 style="font-size:32px">Become a ZedGames seller.</h1>
+<p class="mut">Complete your application so the team can review your seller details. Your submitted identification information should only be accessible to authorised administrators.</p>
+{% if rejected %}<div class="flash">Your previous application was not approved. You can submit a new application.</div>{% endif %}
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Facebook profile link</label><input name="facebook_url" placeholder="https://facebook.com/yourname" required>
+<label>NRC number</label><input name="nrc_number" required>
+<label>Upload a photo of your NRC</label><input type="file" name="nrc_photo" accept="image/*" required>
+<label>Upload a clear photo of your face</label><input type="file" name="selfie" accept="image/*" capture="user" required>
+<button style="width:100%">Submit seller application →</button>
+</form>
+<p class="mut">Please ensure your uploaded images are clear and readable.</p>
+</div>{% endblock %}
+'''
+
+TEMPLATES["sell_edit.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:650px;margin:auto">
+<span class="pill">SELLER TOOLS</span><h1 style="font-size:32px">Edit your listing</h1>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Account title</label><input name="title" value="{{l.title}}" required>
+<label>Description</label><textarea name="description" rows="6" placeholder="Describe the account and its contents...">{{l.description}}</textarea>
+<label>Price in Kwacha (K)</label><input name="price" type="number" step="0.01" min="1" value="{{l.price}}" required>
+<button style="width:100%">Save changes</button>
+</form>
+<a class="btn ghost" href="/listing/{{l.id}}">Cancel</a>
+</div>{% endblock %}
+'''
+
+TEMPLATES["sell_new.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:650px;margin:auto">
+<span class="pill">CREATE A LISTING</span>
+<h1 style="font-size:32px">Sell your gaming account.</h1>
+<p class="mut">Give buyers accurate information so they understand exactly what they are purchasing.</p>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Select game</label>
+<select name="game">{% for g in games %}<option>{{g}}</option>{% endfor %}</select>
+<label>Listing title</label><input name="title" placeholder="Example: CODM Legendary Account" required>
+<label>Description</label><textarea name="description" rows="6" placeholder="Describe skins, weapons, rank, level and other details..."></textarea>
+<label>Price (K)</label><input name="price" type="number" step="0.01" min="1" placeholder="Enter your asking price" required>
+<label>Account screenshot</label><input type="file" name="image" accept="image/*">
+<button style="width:100%">Publish listing →</button>
+</form>
+</div>{% endblock %}
+'''
+
+TEMPLATES["sell_status.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:550px;margin:45px auto;text-align:center;padding:38px">
+{% if status=='approved' %}
+<div style="font-size:55px">🎉</div><span class="pill">APPLICATION APPROVED</span>
+<h1 style="font-size:32px">You're ready to sell.</h1>
+<p class="mut">Your seller application has been approved. You can now create your first listing.</p>
+<a class="btn" href="/sell/new">Create a listing →</a>
+{% else %}
+<div style="font-size:55px">📋</div><span class="pill">UNDER REVIEW</span>
+<h1 style="font-size:32px">Application received.</h1>
+<p class="mut">Your seller details are being reviewed. You'll be able to post accounts once your application is approved.</p>
+<a class="btn ghost" href="/">Return to marketplace</a>
+{% endif %}
+</div>{% endblock %}
+'''
+
+TEMPLATES["kyc.html"] = r'''{% extends "base.html" %}{% block body %}
+<span class="pill">ADMIN · PRIVATE DOCUMENTS</span>
+<h1 style="font-size:30px">Seller verification</h1>
+<div class="card">
+<h2>{{s.name}}</h2>
+<p class="mut">{{s.phone}} · NRC: {{s.nrc_number}}</p>
+<a class="btn ghost" href="{{s.facebook_url}}" target="_blank" rel="noopener">Facebook profile ↗</a>
+<p class="mut" style="margin-top:18px">Document links expire in 5 minutes. Keep these identity documents private.</p>
+</div>
+<div class="two" style="margin-top:18px">
+<div class="card"><h3>NRC photo</h3><img src="{{file_url(s.nrc_photo_key)}}" alt="NRC photo" style="width:100%;border-radius:12px"></div>
+<div class="card"><h3>Face photo</h3><img src="{{file_url(s.selfie_key)}}" alt="Seller face photo" style="width:100%;border-radius:12px"></div>
+</div>
+<p style="margin-top:20px"><a href="/admin">← Back to admin dashboard</a></p>
+{% endblock %}
+'''
+
+TEMPLATES["order.html"] = r'''{% extends "base.html" %}{% block body %}
+<span class="pill">ORDER MANAGEMENT</span>
+<h1 style="font-size:32px">Order #{{o.id}}</h1>
+<div class="card">
+<div class="row"><div><h3 style="margin:0">{{o.title}}</h3><p class="mut">Buyer: {{o.buyer_name}} · Seller: {{o.seller_name}}</p></div>
+<div style="text-align:right"><div class="bigprice" style="font-size:25px;margin:0">K{{'%.2f'|format(o.amount)}}</div><span class="badge s-{{o.status}}">{{o.status.replace('_',' ')}}</span></div></div>
+{% set idx = {'awaiting_payment':1,'paid':2,'delivered':3,'completed':4,'disputed':2,'refunded':1,'cancelled':1}.get(o.status,1) %}
+{% if o.payout_status=='released' %}{% set idx = 5 %}{% endif %}
+<div class="stepper">
+{% for s in ['Ordered','Paid','Delivered','Confirmed','Seller paid'] %}
+<div class="step {{'done' if loop.index<=idx}}"><i>{{loop.index}}</i>{{s}}</div>
+{% endfor %}
+</div>
+</div>
+{% if o.status=='awaiting_payment' %}
+<div class="flash" style="margin-top:18px">Payment is not live yet. An administrator will mark this order as paid after verifying payment. Unpaid orders expire after 30 minutes.</div>
+{% endif %}
+{% if o.status=='paid' and user.id==o.seller_id %}
+<div class="card" style="margin-top:18px"><h3>Ready to deliver?</h3><p class="mut">Only mark this as delivered after handing over the account.</p>
+<form method="post" action="/order/{{o.id}}/delivered"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="ok">Mark account as delivered</button></form></div>
+{% endif %}
+{% if o.status=='paid' and user.id==o.buyer_id %}
+<div class="card" style="margin-top:18px">Your payment has been marked as received. Wait for the seller to hand over the account.</div>
+{% endif %}
+{% if o.status=='delivered' and user.id==o.buyer_id %}
+<div class="card" style="margin-top:18px"><h3>Have you received the account?</h3><p class="mut">Check the login details and confirm that the account works before confirming.</p>
+<form method="post" action="/order/{{o.id}}/confirm"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="ok">Confirm account received</button></form>
+<p class="mut">No reply in 48 hours = auto-confirmed. Use the dispute process if there is a problem.</p></div>
+{% endif %}
+{% if o.status=='completed' %}
+<div class="card" style="margin-top:18px"><h3>Order completed</h3><p class="mut">Seller payout is held until {{o.payout_release_at.strftime('%d %b %Y')}}.</p></div>
+{% endif %}
+{% if dispute %}
+<div class="flash" style="margin-top:18px">Dispute ({{dispute.status}}): {{dispute.reason}}{% if dispute.resolution %}<br>Decision: {{dispute.resolution}}{% endif %}</div>
+{% elif o.status in ('paid','delivered','completed') and o.payout_status!='released' %}
+<details style="margin:18px 0" class="card"><summary style="cursor:pointer">⚖️ Report a problem with this order</summary>
+<form method="post" action="/order/{{o.id}}/dispute" style="margin-top:15px">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<textarea name="reason" rows="4" required placeholder="Explain what went wrong..."></textarea>
+<button class="bad">Submit dispute</button>
+</form></details>
+{% endif %}
+{% if o.status=='completed' and user.id==o.buyer_id %}
+{% if review %}
+<div class="card" style="margin-top:18px"><b>Your review</b><p>{{'⭐'*review.rating}} {{review.comment}}</p></div>
+{% else %}
+<div class="card" style="margin-top:18px"><h3>Rate this seller</h3>
+<form method="post" action="/order/{{o.id}}/review">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Your rating</label>
+<select name="rating"><option value="5">⭐⭐⭐⭐⭐ Excellent</option><option value="4">⭐⭐⭐⭐ Good</option><option value="3">⭐⭐⭐ Average</option><option value="2">⭐⭐ Poor</option><option value="1">⭐ Bad</option></select>
+<input name="comment" placeholder="Write a comment (optional)">
+<button>Submit review</button>
+</form></div>
+{% endif %}{% endif %}
+<h2>Order chat</h2>
+<div class="card">
+<div class="chat">
+{% for m in msgs %}
+<div class="msg {{'mine' if m.sender_id==user.id}}"><b>{{m.name}}</b><br>{{m.body}}</div>
+{% else %}<p class="mut">No messages yet. Start the conversation.</p>{% endfor %}
+</div>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<input name="body" placeholder="Write a message..." required>
+<button>Send message →</button>
+</form>
+</div>
+{% endblock %}
+'''
+
+TEMPLATES["admin.html"] = r'''{% extends "base.html" %}{% block body %}
+<span class="pill">ZEDGAMES CONTROL CENTRE</span>
+<h1 style="font-size:34px">Admin dashboard</h1>
+<p class="mut">Manage users, seller applications, listings and orders.</p>
+<div class="grid" style="margin:22px 0">
+<div class="card"><div class="mut">Total users</div><div class="bigprice">{{stats.users}}</div></div>
+<div class="card"><div class="mut">Pending sellers</div><div class="bigprice">{{stats.pending}}</div></div>
+<div class="card"><div class="mut">Active listings</div><div class="bigprice">{{stats.active}}</div></div>
+<div class="card"><div class="mut">Open disputes</div><div class="bigprice">{{stats.open_disputes}}</div></div>
+<div class="card"><div class="mut">Completed volume</div><div class="bigprice">K{{'%.2f'|format(stats.volume)}}</div></div>
+<div class="card"><div class="mut">Held for payout</div><div class="bigprice">K{{'%.2f'|format(stats.held)}}</div></div>
+</div>
+<div class="section-head"><h2>Seller applications</h2><span class="tag">{{stats.pending}} pending</span></div>
+<div class="scroll"><table>
+<tr><th>Name</th><th>Phone</th><th>Status</th><th>Actions</th></tr>
+{% for s in sellers %}
+<tr><td>{{s.name}}</td><td>{{s.phone}}</td><td><span class="badge">{{s.status}}</span></td>
+<td>
+<a class="btn sm ghost" href="/admin/kyc/{{s.user_id}}">View ID</a>
+<form class="inline" method="post" action="/admin/seller/{{s.user_id}}/approve"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Approve</button></form>
+<form class="inline" method="post" action="/admin/seller/{{s.user_id}}/reject"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input name="note" placeholder="Reason"><button class="sm bad">Reject</button></form>
+</td></tr>
+{% else %}<tr><td colspan="4" class="mut">No pending applications.</td></tr>{% endfor %}
+</table></div>
+<div class="section-head"><h2>Orders</h2></div>
+<div class="scroll"><table>
+<tr><th>Order</th><th>Item</th><th>Amount</th><th>Status</th><th>Payout</th><th>Actions</th></tr>
+{% for o in orders %}
+<tr>
+<td><a href="/order/{{o.id}}">#{{o.id}}</a></td><td>{{o.title}}</td>
+<td>K{{'%.2f'|format(o.amount)}}</td>
+<td><span class="badge s-{{o.status}}">{{o.status.replace('_',' ')}}</span></td>
+<td>{{o.payout_status}}{% if o.payout_release_at %}<br><span class="mut">{{o.payout_release_at.strftime('%d %b')}}</span>{% endif %}</td>
+<td>
+{% if o.status=='awaiting_payment' %}
+<form class="inline" method="post" action="/admin/order/{{o.id}}/mark-paid"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Mark paid</button></form>
+<form class="inline" method="post" action="/admin/order/{{o.id}}/cancel"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ghost">Cancel</button></form>
+{% endif %}
+{% if o.status=='disputed' %}
+<form class="inline" method="post" action="/admin/order/{{o.id}}/complete"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Side with seller</button></form>
+{% endif %}
+{% if o.status in ('paid','delivered','disputed') %}
+<form class="inline" method="post" action="/admin/order/{{o.id}}/refund"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm bad">Refund</button></form>
+{% endif %}
+{% if o.payout_status=='held' and o.payout_release_at <= now %}
+<form class="inline" method="post" action="/admin/order/{{o.id}}/release"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Release payout</button></form>
+{% endif %}
+</td>
+</tr>
+{% endfor %}
+</table></div>
+<div class="section-head"><h2>Disputes</h2></div>
+{% for d in disputes %}
+<div class="card" style="margin-bottom:12px">
+<div class="row"><b>Order #{{d.order_id}} · {{d.title}}</b><span class="badge">{{d.status}}</span></div>
+<p style="margin-top:12px">{{d.reason}}</p>
+{% if d.status=='open' %}
+<form method="post" action="/admin/dispute/{{d.id}}/resolve">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Resolution decision</label><input name="resolution" placeholder="Enter decision" required>
+<button class="sm">Mark resolved</button>
+</form>
+{% else %}<p class="mut">{{d.resolution}}</p>{% endif %}
+</div>
+{% else %}<p class="mut">No disputes to review.</p>{% endfor %}
+<div class="section-head"><h2>User management</h2></div>
+<form method="get" class="card">
+<label>Search users</label><input name="u" value="{{term}}" placeholder="Search by name or phone">
+<button>Search users</button>
+</form>
+<div class="scroll" style="margin-top:14px"><table>
+<tr><th>Name</th><th>Phone</th><th>Role</th><th>Account status</th><th>Action</th></tr>
+{% for x in users %}
+<tr><td>{{x.name}}</td><td>{{x.phone}}</td><td>{{x.role}}</td><td>{{'Banned' if x.banned else 'Active'}}</td>
+<td>{% if x.id!=user.id %}
+<form class="inline" method="post" action="/admin/user/{{x.id}}/{{'unban' if x.banned else 'ban'}}">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<button class="sm {{'ok' if x.banned else 'bad'}}">{{'Unban' if x.banned else 'Ban user'}}</button>
+</form>{% endif %}</td></tr>
+{% endfor %}
+</table></div>
+{% endblock %}
 '''
