@@ -9,8 +9,11 @@ from flask import (Flask, render_template, request, redirect, url_for, session,
                    flash, abort, g, send_from_directory, jsonify)
 from werkzeug.security import generate_password_hash, check_password_hash
 import storage
+from jinja2 import DictLoader
+from pages import TEMPLATES
 
 app = Flask(__name__)
+app.jinja_loader = DictLoader(TEMPLATES)   # pages live in pages.py
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
 app.config.update(MAX_CONTENT_LENGTH=8 * 1024 * 1024, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SAMESITE="Lax",
