@@ -344,7 +344,12 @@ def render_page(template_name, **context):
     context.setdefault("file_url", file_url)
     context.setdefault("urlencode_without_page", urlencode_without_page)
     context.setdefault("request", request)
-    return render_template_string(TEMPLATES[template_name], **context)
+
+    from jinja2 import DictLoader
+
+    app.jinja_loader = DictLoader(TEMPLATES)
+
+    return app.jinja_env.get_template(template_name).render(**context)
 
 
 def urlencode_without_page(args):
