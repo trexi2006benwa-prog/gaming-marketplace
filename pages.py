@@ -744,3 +744,356 @@ TEMPLATES["admin.html"] = r'''{% extends "base.html" %}{% block body %}
 </table></div>
 {% endblock %}
 '''
+
+
+# =====================================================================
+#  ZedGames v2 design  -  PASTE EVERYTHING BELOW AT THE VERY BOTTOM OF pages.py
+#  (keep the rest of pages.py exactly as it is)
+# =====================================================================
+
+_PALETTE = {
+    "#9561ff": "#7c5cff", "#7038eb": "#5b3fe0", "#d45cff": "#4f8cff",
+    "#090713": "#0b0b14", "#110e1e": "#13131f", "#181329": "#171726",
+    "#211a36": "#1d1d2e", "#302646": "#26263a", "#a59ab9": "#9a9ab5",
+    "#f6f2ff": "#f2f2fa", "#37d99a": "#2fd18b", "#ffc45c": "#ffbf47",
+    "#ff5575": "#ff5c7a", "#100c1d": "#0e0e18", "#0c0916": "#0d0d17",
+    "#0b0815": "#0d0d17", "#0d0a17": "#0f0f1a", "#1b1530": "#181826",
+    "#c2a5ff": "#a99bff", "#d6baff": "#c9bfff", "#b995ff": "#a893ff",
+    "#b48aff": "#a893ff", "#ed8cff": "#6fa3ff",
+}
+
+_LOGO = ('<svg class="lg" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="zg" x1="0" y1="0" x2="1" y2="1">'
+         '<stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#4f8cff"/></linearGradient></defs>'
+         '<path d="M24 3l17 6v13c0 11-7 19-17 23C14 41 7 33 7 22V9z" fill="url(#zg)"/>'
+         '<path d="M15 16h18l-12 16h12" fill="none" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>'
+         '<circle cx="35" cy="33" r="2.6" fill="#0b0b14"/></svg>')
+
+_CSS = r'''
+/* ---- ZedGames v2 ---- */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+body{background-image:radial-gradient(ellipse at 85% -5%,#2a2370 0,transparent 45%)}
+.top{top:0;padding:10px 12px 0;background:transparent;border-bottom:0;backdrop-filter:none}
+.bar{height:62px;padding:0 10px 0 14px;border-radius:18px;background:#14142296;backdrop-filter:blur(20px) saturate(150%);border:1px solid #ffffff1c;box-shadow:0 12px 36px #0007}
+.logo .lg{width:36px;height:36px;flex:none}
+.logo b{color:#4f8cff}
+.links .cta{animation:none}
+button:not(.ghost):not(.bad):not(.ok):hover,.btn:not(.ghost):hover{box-shadow:0 8px 26px #7c5cff70}
+.card:hover{border-color:#3d3d5c}
+.toasts{position:fixed;top:88px;right:16px;z-index:100;display:flex;flex-direction:column;gap:10px;max-width:min(380px,calc(100% - 32px))}
+.toast{padding:13px 17px;border-radius:14px;background:#171726f2;backdrop-filter:blur(14px);border:1px solid #7c5cff77;box-shadow:0 0 26px #7c5cff40;transition:.4s}
+.toast.out{opacity:0;transform:translateX(40px)}
+/* marketplace */
+.mkhead{display:flex;justify-content:space-between;align-items:end;gap:18px;flex-wrap:wrap;margin-bottom:18px}
+.mkhead h1{font-size:clamp(28px,4.4vw,44px);line-height:1.1;max-width:16ch}
+.msearch{display:flex;gap:8px;flex:1;min-width:250px;max-width:480px;background:#13131f;border:1px solid #26263a;border-radius:14px;padding:6px}
+.msearch input{margin:0;border:0;background:none;box-shadow:none}
+.mk{display:grid;grid-template-columns:240px 1fr 270px;gap:18px;align-items:start}
+.panel{background:#13131f;border:1px solid #26263a;border-radius:16px;padding:18px}
+.panel h3{font-size:16px;margin:0 0 12px}
+.panel label{display:block;margin-top:12px}
+.panel input,.panel select{margin:6px 0 4px}
+.fdrawer summary{cursor:pointer;font-weight:700;font-family:'Space Grotesk',sans-serif;font-size:16px;list-style:none}
+.sel{display:flex;gap:11px;align-items:center;padding:11px 0;border-top:1px solid #26263a}
+.sel:first-of-type{border-top:0}
+.trust{margin-left:auto;text-align:right;font:700 15px 'Space Grotesk';color:#2fd18b}
+.trust small{display:block;font:400 11px 'DM Sans';color:#9a9ab5}
+.hrow{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 14px}
+.hrow .lc{flex:0 0 235px;scroll-snap-align:start}
+.mk .grid{grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:14px}
+.lc .thumb{height:140px}
+.tier{position:absolute;top:10px;right:10px;font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;background:#4f8cff2e;color:#9cc0ff;border:1px solid #4f8cff55}
+.vb{color:#2fd18b;font-weight:700}
+.buy{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.chip{display:inline-block;margin:0 6px 6px 0;padding:5px 11px;border-radius:99px;font-size:12px;font-weight:700;background:#4f8cff1f;color:#9cc0ff;border:1px solid #4f8cff44}
+/* gallery */
+.gal-main{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:16px;border:1px solid #26263a;background:#13131f}
+.gal-th{display:flex;gap:8px;margin-top:10px;overflow-x:auto}
+.gal-th img{width:84px;height:62px;object-fit:cover;border-radius:10px;border:2px solid transparent;cursor:pointer;opacity:.7}
+.gal-th img.on,.gal-th img:hover{opacity:1;border-color:#7c5cff}
+/* sell form */
+.sellgrid{display:grid;grid-template-columns:1fr 320px;gap:18px;align-items:start}
+.drop{border:2px dashed #7c5cff77;border-radius:16px;padding:26px;text-align:center;background:#7c5cff0f;cursor:pointer;transition:.2s}
+.drop:hover,.drop.over{background:#7c5cff22;border-color:#7c5cff}
+.drop b{display:block;font:600 18px 'Space Grotesk';margin:6px 0 4px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;margin-top:14px}
+.th{aspect-ratio:1;border-radius:12px;position:relative;background:#171726 center/cover;border:1px solid #26263a}
+.th.cover{outline:2px solid #4f8cff}
+.th em{position:absolute;left:6px;bottom:6px;font-style:normal;font-size:10px;font-weight:700;background:#4f8cff;color:#06101f;padding:2px 7px;border-radius:6px}
+.th button{position:absolute;padding:0;width:22px;height:22px;border-radius:50%;background:#0b0b14cc;font-size:12px;box-shadow:none}
+.th .x{right:5px;top:5px}.th .c{left:5px;top:5px}
+.tips{margin:14px 0;padding:12px 14px;border-radius:12px;background:#ffbf4714;border:1px solid #ffbf4745;color:#ffe3a6;font-size:13px}
+.err{color:#ff5c7a;font-size:13px;min-height:18px;margin-top:8px}
+.note{padding:12px 14px;border-radius:12px;background:#2fd18b14;border:1px solid #2fd18b40;color:#a8f0cf;font-size:13px;margin:16px 0}
+.s-pending{background:#ffbf4718;color:#ffbf47}.s-active{background:#2fd18b18;color:#2fd18b}.s-rejected,.s-removed{background:#ff5c7a18;color:#ff5c7a}
+@media(max-width:960px){.mk,.sellgrid{grid-template-columns:1fr}}
+@media(max-width:560px){.mk .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.lc .thumb{height:104px}.hrow .lc{flex-basis:200px}.two{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+'''
+
+_JS = r'''<script>
+document.querySelectorAll('.toast').forEach(function(t,i){setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove()},450)},5000+i*600)});
+</script>'''
+
+_CARD = r'''{% macro card(l) %}
+<a class="lc" href="/listing/{{l.id}}">
+<div class="thumb">
+{% if l.image_key %}<img src="{{file_url(l.image_key,3600)}}" alt="{{l.title}}" loading="lazy">
+{% else %}<div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}">{{'🎯' if l.game=='CODM' else '🪖'}}</div>{% endif %}
+<span class="gt">{{'PUBG Mobile' if l.game=='PUBG' else l.game}}</span>
+{% if l.tier %}<span class="tier">{{l.tier}}</span>{% endif %}
+</div>
+<div class="lb">
+<h3>{{l.title}}</h3>
+<div class="ver" style="margin:-4px 0 12px"><span class="vb">✔ Verified</span> · {{l.seller_name}} · ⭐ {{ '%.1f'|format(l.rating) if l.rating else 'New' }}</div>
+<div class="buy"><span class="price">K{{'%.2f'|format(l.price)}}</span><span class="tag">View details</span></div>
+</div></a>
+{% endmacro %}'''
+
+
+def _v2_design():
+    # 1. restyle the existing base layout (all other pages inherit it)
+    b = TEMPLATES["base.html"]
+    for old, new in _PALETTE.items():
+        b = b.replace(old, new).replace(old.upper(), new)
+    b = b.replace('<span class="logo-icon">🎮</span>', _LOGO)
+    b = b.replace("</style>", _CSS + "</style>", 1)
+    b = b.replace(
+        '{% for m in get_flashed_messages() %}<div class="flash">✦ {{m}}</div>{% endfor %}',
+        '<div class="toasts">{% for m in get_flashed_messages() %}<div class="toast">✦ {{m}}</div>{% endfor %}</div>',
+    )
+    b = b.replace("</body>", _JS + "</body>", 1)
+    TEMPLATES["base.html"] = b
+    TEMPLATES["auth.html"] = TEMPLATES["auth.html"].replace('<span class="logo-icon">🎮</span>', _LOGO)
+
+    # 2. admin: listing approval and Featured / Premium controls
+    admin_block = r'''
+<div class="section-head"><h2>Listings waiting for approval</h2><span class="tag">{{pending_listings|length}} pending</span></div>
+<div class="scroll"><table>
+<tr><th>Listing</th><th>Seller</th><th>Tier</th><th>Level</th><th>Price</th><th>Actions</th></tr>
+{% for l in pending_listings %}
+<tr><td><a href="/listing/{{l.id}}">{{l.title}}</a></td><td>{{l.seller_name}}</td><td>{{l.tier}}</td><td>{{l.level or ''}}</td><td>K{{'%.2f'|format(l.price)}}</td>
+<td>
+<form class="inline" method="post" action="/admin/listing/{{l.id}}/approve"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ok">Approve</button></form>
+<form class="inline" method="post" action="/admin/listing/{{l.id}}/reject"><input type="hidden" name="csrf" value="{{csrf_token()}}"><input name="note" placeholder="Reason"><button class="sm bad">Reject</button></form>
+</td></tr>
+{% else %}<tr><td colspan="6" class="mut">No listings waiting.</td></tr>{% endfor %}
+</table></div>
+<div class="section-head"><h2>Live listings</h2></div>
+<div class="scroll"><table>
+<tr><th>Listing</th><th>Seller</th><th>Price</th><th>Tags</th><th>Actions</th></tr>
+{% for l in live_listings %}
+<tr><td><a href="/listing/{{l.id}}">{{l.title}}</a></td><td>{{l.seller_name}}</td><td>K{{'%.2f'|format(l.price)}}</td>
+<td>{% if l.featured %}<span class="tag">Featured</span> {% endif %}{% if l.premium %}<span class="tag">Premium</span>{% endif %}</td>
+<td>
+<form class="inline" method="post" action="/admin/listing/{{l.id}}/feature"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ghost">{{'Unfeature' if l.featured else 'Feature'}}</button></form>
+<form class="inline" method="post" action="/admin/listing/{{l.id}}/premium"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm ghost">{{'Remove premium' if l.premium else 'Make premium'}}</button></form>
+<form class="inline" method="post" action="/admin/listing/{{l.id}}/remove"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm bad">Remove</button></form>
+</td></tr>
+{% else %}<tr><td colspan="5" class="mut">No live listings.</td></tr>{% endfor %}
+</table></div>
+'''
+    marker = '<div class="section-head"><h2>Orders</h2></div>'
+    if marker in TEMPLATES["admin.html"]:
+        TEMPLATES["admin.html"] = TEMPLATES["admin.html"].replace(marker, admin_block + marker, 1)
+
+    # 3. my dashboard: show a clear status badge for each listing
+    TEMPLATES["my.html"] = TEMPLATES["my.html"].replace(
+        "<td>{{l.status}}</td>", '<td><span class="badge s-{{l.status}}">{{l.status}}</span>{% if l.reject_note %}<div class="mut">{{l.reject_note}}</div>{% endif %}</td>'
+    ).replace("{% if l.status=='active' %}<a href=\"/sell/{{l.id}}/edit\">Edit</a>{% endif %}", "{% if l.status in ('active','pending','rejected') %}<a href=\"/sell/{{l.id}}/edit\">Edit</a>{% endif %}")
+
+    # 4. new marketplace page
+    TEMPLATES["home.html"] = '{% extends "base.html" %}{% block body %}\n' + _CARD + r'''
+{% set browsing = game or term or lo or hi or lvl or page>1 %}
+<div class="mkhead">
+<h1>Find a stacked account you can trust.</h1>
+<form method="get" class="msearch"><input name="q" value="{{term}}" placeholder="Search tier, skins, level..."><button>Search</button></form>
+</div>
+<div class="mk">
+<aside class="panel">
+<details class="fdrawer" open><summary>Filter accounts</summary>
+<form method="get">
+<label>Game</label>
+<select name="game"><option value="">All games</option>{% for g in games %}<option value="{{g}}" {{'selected' if game==g}}>{{'PUBG Mobile' if g=='PUBG' else g}}</option>{% endfor %}</select>
+<label>Minimum level</label><input name="lvl" type="number" min="0" value="{{lvl}}" placeholder="e.g. 100">
+<label>Price (Kwacha)</label>
+<div class="two" style="gap:8px"><input name="min" value="{{lo}}" placeholder="Min K"><input name="max" value="{{hi}}" placeholder="Max K"></div>
+<label>Sort by</label>
+<select name="sort"><option value="new">Newest first</option><option value="low" {{'selected' if sort=='low'}}>Lowest price</option><option value="high" {{'selected' if sort=='high'}}>Highest price</option></select>
+<input type="hidden" name="q" value="{{term}}">
+<button style="width:100%;margin-top:10px">Apply filters</button>
+{% if browsing %}<a class="btn ghost" style="width:100%;margin-top:8px" href="/">Clear filters</a>{% endif %}
+</form></details>
+</aside>
+<div>
+{% if featured and not browsing %}
+<div class="section-head"><h2>Featured accounts</h2></div>
+<div class="hrow">{% for l in featured %}{{card(l)}}{% endfor %}</div>
+{% endif %}
+<div class="section-head"><h2>{{'Search results' if browsing else 'Recently listed'}}</h2><span class="mut">{{total}} accounts</span></div>
+<div class="grid">
+{% for l in listings %}{{card(l)}}
+{% else %}
+<div class="card" style="grid-column:1/-1;text-align:center;padding:40px"><div style="font-size:38px">🎮</div><h3>No accounts found</h3><p class="mut">Try a different search or check back soon.</p><a href="/" class="btn ghost">Browse all</a></div>
+{% endfor %}
+</div>
+{% if pages>1 %}
+<div class="filters" style="justify-content:center;margin:25px">
+{% if page>1 %}<a href="?{{request.args|urlencode_without_page}}page={{page-1}}">← Previous</a>{% endif %}
+<span class="mut">Page {{page}} of {{pages}}</span>
+{% if page<pages %}<a href="?{{request.args|urlencode_without_page}}page={{page+1}}">Next →</a>{% endif %}
+</div>{% endif %}
+</div>
+<aside class="panel">
+<h3>Top sellers</h3>
+{% for s in top_sellers %}
+<a class="sel" href="/seller/{{s.id}}"><div class="avatar">{{s.name[0]|upper}}</div><div><b>{{s.name}}</b><div class="mut">{{s.sales}} sales · ⭐ {{s.rating}}</div></div><div class="trust">{{s.trust}}%<small>trust</small></div></a>
+{% else %}<p class="mut" style="margin:0">Top sellers appear here after their first completed sales.</p>{% endfor %}
+<p class="mut" style="margin:12px 0 0">Trust is worked out from completed sales, ratings and disputes.</p>
+</aside>
+</div>
+<div class="banner"><h3>Have a stacked account?</h3><p>Get verified and start selling to gamers across Zambia.</p><a class="btn" href="/sell/apply">Become a seller →</a></div>
+{% endblock %}
+'''
+
+    # 5. listing page with gallery and specs
+    TEMPLATES["listing.html"] = r'''{% extends "base.html" %}{% block title %}{{l.title}} | ZedGames{% endblock %}{% block body %}
+<p class="mut"><a href="/">← Back to marketplace</a></p>
+<div class="detail">
+<div>
+{% if images %}
+<img class="gal-main" id="gm" src="{{file_url(images[0].image_key,3600)}}" alt="{{l.title}}">
+{% if images|length>1 %}<div class="gal-th">{% for im in images %}<img src="{{file_url(im.image_key,3600)}}" alt="Screenshot {{loop.index}}" class="{{'on' if loop.first}}" onclick="document.getElementById('gm').src=this.src;document.querySelectorAll('.gal-th img').forEach(function(x){x.classList.remove('on')});this.classList.add('on')">{% endfor %}</div>{% endif %}
+{% elif l.image_key %}<img class="gal-main" src="{{file_url(l.image_key,3600)}}" alt="{{l.title}}">
+{% else %}<div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}" style="height:340px;border-radius:16px;font-size:80px">{{'🎯' if l.game=='CODM' else '🪖'}}</div>{% endif %}
+<div class="card" style="margin-top:18px">
+<span class="chip">{{'PUBG Mobile' if l.game=='PUBG' else l.game}}</span>{% if l.tier %}<span class="chip">Tier: {{l.tier}}</span>{% endif %}{% if l.level %}<span class="chip">Level {{l.level}}</span>{% endif %}
+{% if l.skins %}<h3>Skins</h3><p style="color:#c6c6dc">{{l.skins}}</p>{% endif %}
+{% if l.weapons %}<h3>Weapons</h3><p style="color:#c6c6dc">{{l.weapons}}</p>{% endif %}
+<h3>About this account</h3>
+<p style="white-space:pre-wrap;color:#c6c6dc">{{l.description or 'The seller has not added a description.'}}</p>
+</div>
+</div>
+<aside class="card buybox">
+{% if l.status!='active' %}<span class="badge s-{{l.status}}">{{l.status}}</span>{% else %}<span class="pill">✔ VERIFIED SELLER</span>{% endif %}
+<h1 style="font-size:26px;margin:15px 0">{{l.title}}</h1>
+<div class="bigprice">K{{'%.2f'|format(l.price)}}</div>
+<div class="seller">
+<div class="avatar">{{l.seller_name[0]|upper}}</div>
+<div><a href="/seller/{{l.seller_id}}"><b>{{l.seller_name}}</b></a>
+<div class="mut">⭐ {{rating.avg}} · {{rating.n}} reviews</div>
+<a href="{{l.facebook_url}}" target="_blank" rel="noopener" class="mut">Seller Facebook profile ↗</a></div>
+</div>
+{% if l.status=='rejected' and l.reject_note %}<div class="flash">Not approved: {{l.reject_note}}</div>{% endif %}
+{% if user and user.id==l.seller_id and l.status in ('active','pending','rejected') %}
+<a class="btn" href="/sell/{{l.id}}/edit">Edit listing</a>
+<form class="inline" method="post" action="/sell/{{l.id}}/remove"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button class="sm bad">Remove listing</button></form>
+{% elif l.status=='active' %}
+{% if user %}<form method="post" action="/buy/{{l.id}}"><input type="hidden" name="csrf" value="{{csrf_token()}}"><button style="width:100%">Continue to order →</button></form>
+{% else %}<a class="btn" style="width:100%" href="/login?next=/listing/{{l.id}}">Login to continue</a>{% endif %}
+{% endif %}
+<ul class="safe">
+<li>🎮 Check every detail before you order</li>
+<li>⭐ Review the seller's ratings</li>
+<li>💬 Keep all chat inside the order</li>
+<li>⚖️ Use the dispute button if anything is wrong</li>
+</ul>
+</aside>
+</div>{% endblock %}
+'''
+
+    # 6. seller listing form with drag-and-drop screenshots
+    TEMPLATES["sell_new.html"] = r'''{% extends "base.html" %}{% block body %}
+<span class="pill">CREATE A LISTING</span>
+<h1 style="font-size:32px;margin:12px 0 18px">List your account</h1>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<div class="sellgrid">
+<div class="panel">
+<h3>Screenshots</h3>
+<div class="drop" id="drop" tabindex="0" role="button"><div style="font-size:30px">🖼️</div><b>Drop screenshots here or tap to choose</b><span class="mut">Up to 6 images · JPG, PNG or WEBP · 5 MB each</span></div>
+<input type="file" id="imgs" name="images" accept="image/jpeg,image/png,image/webp" multiple>
+<div class="thumbs" id="thumbs"></div>
+<div class="err" id="err" role="alert"></div>
+<div class="tips">Show your profile and level, rank or tier, skins, weapons and inventory. The first image is the cover. Never include your password in a screenshot or in the description.</div>
+<div class="two">
+<div><label>Game</label><select name="game" id="f-game">{% for g in games %}<option value="{{g}}">{{'PUBG Mobile' if g=='PUBG' else g}}</option>{% endfor %}</select></div>
+<div><label>Tier / rank</label><input name="tier" id="f-tier" placeholder="e.g. Legendary"></div>
+<div><label>Level</label><input name="level" type="number" min="0" max="1000" placeholder="e.g. 150"></div>
+<div><label>Price (K)</label><input name="price" id="f-price" type="number" step="0.01" min="1" required placeholder="Asking price"></div>
+</div>
+<label>Title</label><input name="title" id="f-title" required placeholder="Example: Level 150 Legendary account, 12 skins">
+<label>Skins</label><input name="skins" placeholder="e.g. Pharaoh DL Q33, Hollow Knight M4">
+<label>Weapons</label><input name="weapons" placeholder="e.g. Peacemaker, Kilo Bolt-Action">
+<label>Description</label><textarea name="description" rows="4" placeholder="Anything buyers should know..."></textarea>
+<div class="note">After you publish, an admin reviews the listing. You can follow its status in your dashboard.</div>
+<button style="width:100%" id="pubbtn">Publish listing</button>
+</div>
+<aside class="panel" style="position:sticky;top:90px">
+<h3>How buyers will see it</h3>
+<div class="lc" style="cursor:default"><div class="thumb" id="pv-img"><div class="ph codm">🎯</div><span class="gt" id="pv-game">CODM</span><span class="tier" id="pv-tier" style="display:none"></span></div>
+<div class="lb"><h3 id="pv-title">Your title</h3><div class="ver" style="margin:-4px 0 12px"><span class="vb">✔ Verified</span> · You</div><div class="buy"><span class="price" id="pv-price">K0</span><span class="tag">View details</span></div></div></div>
+</aside>
+</div>
+</form>
+<script>
+(function(){
+var files=[],MAX=6,input=document.getElementById('imgs'),th=document.getElementById('thumbs'),dz=document.getElementById('drop'),err=document.getElementById('err');
+input.style.display='none';
+function sync(){var dt=new DataTransfer();files.forEach(function(f){dt.items.add(f)});input.files=dt.files;render()}
+function add(list){err.textContent='';Array.from(list).forEach(function(f){
+if(files.length>=MAX){err.textContent='You can add up to 6 images.';return}
+if(!/^image\/(jpeg|png|webp)$/.test(f.type)){err.textContent='Only JPG, PNG or WEBP images are allowed.';return}
+if(f.size>5*1024*1024){err.textContent=f.name+' is larger than 5 MB.';return}
+files.push(f)});sync()}
+function render(){th.innerHTML='';files.forEach(function(f,i){
+var d=document.createElement('div');d.className='th'+(i==0?' cover':'');var u=URL.createObjectURL(f);d.style.backgroundImage='url('+u+')';
+if(i==0){var e=document.createElement('em');e.textContent='Cover';d.appendChild(e)}
+var x=document.createElement('button');x.type='button';x.className='x';x.textContent='×';x.setAttribute('aria-label','Remove image');x.onclick=function(){files.splice(i,1);sync()};d.appendChild(x);
+if(i>0){var c=document.createElement('button');c.type='button';c.className='c';c.textContent='★';c.setAttribute('aria-label','Make cover');c.onclick=function(){files.unshift(files.splice(i,1)[0]);sync()};d.appendChild(c)}
+th.appendChild(d)});
+var pv=document.getElementById('pv-img');var first=pv.querySelector('img');
+if(files[0]){if(!first){first=document.createElement('img');pv.insertBefore(first,pv.firstChild)}first.src=URL.createObjectURL(files[0]);var p=pv.querySelector('.ph');if(p)p.style.display='none'}
+else{if(first)first.remove();var p2=pv.querySelector('.ph');if(p2)p2.style.display=''}}
+dz.onclick=function(){input.click()};
+dz.onkeydown=function(e){if(e.key=='Enter'||e.key==' '){e.preventDefault();input.click()}};
+input.onchange=function(){var l=Array.from(input.files);files=files.concat([]);add(l.filter(function(f){return files.indexOf(f)<0}))};
+['dragover','dragenter'].forEach(function(n){dz.addEventListener(n,function(e){e.preventDefault();dz.classList.add('over')})});
+['dragleave','drop'].forEach(function(n){dz.addEventListener(n,function(e){e.preventDefault();dz.classList.remove('over')})});
+dz.addEventListener('drop',function(e){add(e.dataTransfer.files)});
+function bind(i,o,f){var a=document.getElementById(i);a.oninput=a.onchange=function(){document.getElementById(o).textContent=f(a.value)}}
+bind('f-title','pv-title',function(v){return v||'Your title'});
+bind('f-price','pv-price',function(v){return 'K'+(Number(v)||0).toLocaleString()});
+bind('f-game','pv-game',function(v){return v=='PUBG'?'PUBG Mobile':v});
+var t=document.getElementById('f-tier'),pt=document.getElementById('pv-tier');
+t.oninput=function(){pt.textContent=t.value;pt.style.display=t.value?'':'none'};
+document.querySelector('form').onsubmit=function(e){if(!files.length){e.preventDefault();err.textContent='Add at least one screenshot of the account.'}};
+})();
+</script>
+{% endblock %}
+'''
+
+    # 7. edit form with the new fields
+    TEMPLATES["sell_edit.html"] = r'''{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:650px;margin:auto">
+<span class="pill">SELLER TOOLS</span><h1 style="font-size:30px;margin:12px 0 4px">Edit your listing</h1>
+<p class="mut">Status: <span class="badge s-{{l.status}}">{{l.status}}</span></p>
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf_token()}}">
+<label>Title</label><input name="title" value="{{l.title}}" required>
+<div class="two">
+<div><label>Tier / rank</label><input name="tier" value="{{l.tier or ''}}"></div>
+<div><label>Level</label><input name="level" type="number" min="0" max="1000" value="{{l.level or ''}}"></div>
+</div>
+<label>Skins</label><input name="skins" value="{{l.skins or ''}}">
+<label>Weapons</label><input name="weapons" value="{{l.weapons or ''}}">
+<label>Description</label><textarea name="description" rows="5">{{l.description}}</textarea>
+<label>Price in Kwacha (K)</label><input name="price" type="number" step="0.01" min="1" value="{{l.price}}" required>
+<button style="width:100%">Save changes</button>
+</form>
+<a class="btn ghost" style="margin-top:10px" href="/listing/{{l.id}}">Cancel</a>
+</div>{% endblock %}
+'''
+
+
+_v2_design()
+
