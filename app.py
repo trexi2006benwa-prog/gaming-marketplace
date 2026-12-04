@@ -37,186 +37,13 @@ try:
 except ImportError as exc:
     raise RuntimeError("pages.py must be in the same folder as app.py.") from exc
 
-# ------------------------------ Gaming theme (v2) ---------------------------
-EXTRA_CSS = r'''
-/* ---------- ZedGames v2 ---------- */
-.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-@media(max-width:700px){.two{grid-template-columns:1fr}}
-body{
-background-image:linear-gradient(#9561ff0c 1px,transparent 1px),linear-gradient(90deg,#9561ff0c 1px,transparent 1px),
-radial-gradient(ellipse at 85% 0%,#6a2dd244,transparent 42%),radial-gradient(ellipse at 0% 40%,#d45cff14,transparent 38%);
-background-size:46px 46px,46px 46px,auto,auto;background-attachment:fixed}
-.top{top:0;padding:12px 12px 0;background:transparent;border-bottom:0;backdrop-filter:none}
-.bar{height:62px;padding:0 10px 0 16px;border-radius:20px;background:#140e2494;
-backdrop-filter:blur(22px) saturate(150%);border:1px solid #ffffff1f;box-shadow:0 14px 40px #0007,inset 0 1px #ffffff14}
-.links .cta{animation:glow 3s ease-in-out infinite}
-@keyframes glow{50%{box-shadow:0 0 30px #9561ffb0}}
-button:not(.ghost):not(.bad):not(.ok):hover,.btn:not(.ghost):hover{box-shadow:0 0 0 1px #c3a4ff66,0 8px 34px #9561ffa0}
-main{padding-top:26px}
-/* hero */
-.hero2{position:relative;overflow:hidden;text-align:center;padding:78px 22px 52px;border-radius:30px;
-border:1px solid #ffffff1a;background:linear-gradient(130deg,#1f1138ee,#130c24 55%,#2a1148ee);box-shadow:var(--shadow)}
-.hero2:before{content:"";position:absolute;inset:-40%;background:conic-gradient(from 0deg,transparent,#9561ff30,transparent 30%,#d45cff25,transparent 60%);animation:spin 18s linear infinite}
-.hero2>*{position:relative;z-index:1}
-@keyframes spin{to{transform:rotate(360deg)}}
-.live{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:1px;background:#37d99a15;color:var(--green);border:1px solid #37d99a40}
-.live i{width:7px;height:7px;border-radius:50%;background:var(--green);animation:pulse 1.6s infinite}
-@keyframes pulse{50%{opacity:.25;transform:scale(1.6)}}
-.hero2 h1{max-width:820px;margin:18px auto 12px;font-size:clamp(36px,7vw,68px);line-height:1.05}
-.hero2 p{max-width:560px;margin:0 auto 26px;color:#b9adc9;font-size:16px}
-.orb{position:absolute!important;font-size:44px;opacity:.5;animation:float 6s ease-in-out infinite;z-index:0!important}
-.orb.a{left:6%;top:18%}.orb.b{right:7%;top:30%;animation-delay:-2s}.orb.c{left:12%;bottom:12%;animation-delay:-4s;font-size:32px}
-@keyframes float{50%{transform:translateY(-16px) rotate(6deg)}}
-/* game tiles */
-.tile{min-height:170px;background-size:cover}
-.tile:after{content:"";position:absolute;right:-30px;bottom:-30px;width:140px;height:140px;border-radius:50%;background:#ffffff14;filter:blur(2px);transition:.3s}
-.tile:hover:after{transform:scale(1.4)}
-.tile .emo{font-size:42px;margin-bottom:6px}
-/* horizontal rows */
-.hrow{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 2px 18px;scrollbar-width:thin;scrollbar-color:#9561ff55 transparent}
-.hrow .lc{flex:0 0 262px;scroll-snap-align:start}
-@media(max-width:560px){.hrow .lc{flex-basis:205px}.hero2{padding:56px 16px 36px}.orb{display:none}}
-.lc:hover{box-shadow:0 0 0 1px #9561ff,0 18px 44px #7038eb55}
-.pricetag{position:absolute;right:10px;bottom:10px;padding:5px 11px;border-radius:99px;font-weight:800;font-size:13px;background:#090713d0;backdrop-filter:blur(8px);border:1px solid #9561ff66;color:#e1ccff}
-.thumb:after{content:"";position:absolute;inset:auto 0 0;height:55%;background:linear-gradient(transparent,#110e1ecc);pointer-events:none}
-.thumb .gt,.thumb .pricetag{z-index:2}
-.row-title{display:flex;align-items:center;gap:10px}
-.row-title:before{content:"";width:5px;height:24px;border-radius:4px;background:linear-gradient(var(--purple),var(--pink))}
-.trust{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:30px 0}
-@media(max-width:700px){.trust{grid-template-columns:1fr}}
-/* toasts */
-.toasts{position:fixed;top:92px;right:16px;z-index:100;display:flex;flex-direction:column;gap:10px;max-width:min(380px,calc(100% - 32px))}
-.toast{padding:14px 18px;border-radius:14px;background:#1a1230ee;backdrop-filter:blur(16px);border:1px solid #9561ff66;
-box-shadow:0 0 28px #9561ff44,0 14px 34px #0008;color:#f1e8ff;animation:tin .4s ease both;transition:.4s}
-.toast.out{opacity:0;transform:translateX(40px)}
-@keyframes tin{from{opacity:0;transform:translateX(40px)}}
-/* scroll reveal (added by JS only) */
-.rv{opacity:0;transform:translateY(20px);transition:opacity .6s,transform .6s}
-.rv.in{opacity:1;transform:none}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}}
-'''
-
-TOAST = r'''<div class="toasts">{% for m in get_flashed_messages() %}<div class="toast">✦ {{m}}</div>{% endfor %}</div>'''
-
-SCRIPT = r'''<script>
-document.querySelectorAll('.toast').forEach(function(t,i){setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove()},450)},5000+i*600)});
-if('IntersectionObserver' in window){
-var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.08});
-document.querySelectorAll('.lc,.card,.tile,.section-head').forEach(function(el){el.classList.add('rv');io.observe(el)});}
-</script>'''
-
-HOME = r'''{% extends "base.html" %}{% block body %}
-{% macro card(l) %}
-<a class="lc" href="/listing/{{l.id}}">
-<div class="thumb">
-{% if l.image_key %}<img src="{{file_url(l.image_key,3600)}}" alt="{{l.title}}" loading="lazy">
-{% else %}<div class="ph {{'codm' if l.game=='CODM' else 'pubg'}}">{{'🎯' if l.game=='CODM' else '🪖'}}</div>{% endif %}
-<span class="gt">{{'CODM' if l.game=='CODM' else 'PUBG Mobile'}}</span>
-<span class="pricetag">K{{'%.2f'|format(l.price)}}</span>
-</div>
-<div class="lb">
-<h3>{{l.title}}</h3>
-<div class="row"><span class="ver">✔ {{l.seller_name}}</span><span class="ver">⭐ {{ '%.1f'|format(l.rating) if l.rating else 'New' }}</span></div>
-</div></a>
-{% endmacro %}
-{% set browsing = game or term or lo or hi or page>1 %}
-{% if not browsing %}
-<section class="hero2">
-<span class="orb a">🎯</span><span class="orb b">🪖</span><span class="orb c">🏆</span>
-<span class="live"><i></i>ZAMBIA'S GAMING MARKETPLACE</span>
-<h1>Level up with a <span class="gradient">stacked account.</span></h1>
-<p>Legendary CODM and PUBG Mobile accounts from verified Zambian sellers. Real accounts, real players, protected orders.</p>
-<form method="get" class="hsearch">
-<input name="q" placeholder="Search legendary, mythic, rare skins, Conqueror...">
-<button>⌕ Search</button>
-</form>
-<div class="chips"><span>✔ Verified sellers</span><span>🔒 Held payouts</span><span>⚖️ Dispute protection</span></div>
-<div class="stats">
-<div><b>{{stats.sellers}}</b>VERIFIED SELLERS</div>
-<div><b>{{stats.active}}</b>LIVE LISTINGS</div>
-<div><b>{{stats.sales}}</b>COMPLETED SALES</div>
-</div>
-</section>
-<div class="tiles">
-{% for g in games %}
-<a class="tile {{'codm' if g=='CODM' else 'pubg'}}" href="/?game={{g}}">
-<span class="emo">{{'🎯' if g=='CODM' else '🪖'}}</span>
-<b>{{'Call of Duty: Mobile' if g=='CODM' else 'PUBG Mobile'}}</b><small>{{counts.get(g,0)}} accounts available →</small>
-</a>
-{% endfor %}
-</div>
-{% if premium %}
-<div class="section-head"><h2 class="row-title">🔥 Premium accounts</h2><span class="mut">Swipe →</span></div>
-<div class="hrow">{% for l in premium %}{{card(l)}}{% endfor %}</div>
-{% endif %}
-{% if latest %}
-<div class="section-head"><h2 class="row-title">⚡ Just listed</h2><span class="mut">Swipe →</span></div>
-<div class="hrow">{% for l in latest %}{{card(l)}}{% endfor %}</div>
-{% endif %}
-{% else %}
-<form method="get" class="card" style="margin-bottom:20px">
-<div class="two">
-<div><label>Search listings</label><input name="q" value="{{term}}" placeholder="Search accounts..."></div>
-<div class="two">
-<div><label>Min price</label><input name="min" value="{{lo}}" placeholder="K"></div>
-<div><label>Max price</label><input name="max" value="{{hi}}" placeholder="K"></div>
-</div></div>
-{% if game %}<input type="hidden" name="game" value="{{game}}">{% endif %}
-<label>Sort by</label>
-<select name="sort"><option value="new">Newest first</option><option value="low" {{'selected' if sort=='low'}}>Lowest price</option><option value="high" {{'selected' if sort=='high'}}>Highest price</option></select>
-<button>Apply filters</button>
-</form>
-<div class="filters"><a href="/">Clear filters</a>{% for g in games %}<a class="{{'on' if game==g}}" href="/?game={{g}}">{{g}}</a>{% endfor %}</div>
-{% endif %}
-<div class="section-head"><h2 class="row-title">{{'Search results' if browsing else 'All accounts'}}</h2><span class="mut">{{total}} listings</span></div>
-<div class="grid">
-{% for l in listings %}{{card(l)}}
-{% else %}
-<div class="card" style="grid-column:1/-1;text-align:center;padding:45px">
-<div style="font-size:40px">🎮</div><h3>No accounts found</h3>
-<p class="mut">Try a different search or check back soon.</p>
-<a href="/" class="btn ghost">Browse all</a>
-</div>
-{% endfor %}
-</div>
-{% if pages>1 %}
-<div class="filters" style="justify-content:center;margin:25px">
-{% if page>1 %}<a href="?{{request.args|urlencode_without_page}}page={{page-1}}">← Previous</a>{% endif %}
-<span class="mut">Page {{page}} of {{pages}}</span>
-{% if page<pages %}<a href="?{{request.args|urlencode_without_page}}page={{page+1}}">Next →</a>{% endif %}
-</div>{% endif %}
-{% if not browsing %}
-<div class="trust">
-<div class="card"><b style="font-size:26px">🔎</b><h3>Find your account</h3><p class="mut">Browse by game, price and seller rating.</p></div>
-<div class="card"><b style="font-size:26px">🔒</b><h3>Order protected</h3><p class="mut">Payouts to sellers are held after delivery so buyers can check the account.</p></div>
-<div class="card"><b style="font-size:26px">⚖️</b><h3>Dispute help</h3><p class="mut">Problem with an order? Report it and our admins step in.</p></div>
-</div>
-<div class="banner"><h3>Have a stacked account?</h3><p>Get verified and start selling to gamers across Zambia.</p><a class="btn" href="/sell/apply">Become a seller →</a></div>
-{% endif %}
-{% endblock %}
-'''
-
-
-def apply_theme(T):
-    """Call once after importing TEMPLATES from pages.py."""
-    base = T["base.html"]
-    base = base.replace("</style>", EXTRA_CSS + "</style>", 1)
-    base = base.replace(
-        '{% for m in get_flashed_messages() %}<div class="flash">✦ {{m}}</div>{% endfor %}', TOAST
-    )
-    base = base.replace("</body>", SCRIPT + "</body>", 1)
-    T["base.html"] = base
-    T["home.html"] = HOME
-
-
-apply_theme(TEMPLATES)
 
 
 # ------------------------------ Configuration ------------------------------
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "true").lower() == "true"
@@ -234,6 +61,8 @@ IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 PAYOUT_HOLD_DAYS = 7
 ORDER_EXPIRY_MINUTES = 30
 AUTO_CONFIRM_HOURS = 48
+MAX_IMAGES = 6
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 _db_ready = False
 _s3 = None
 
@@ -341,6 +170,18 @@ def init_database():
         "CREATE INDEX IF NOT EXISTS listings_status_created_idx ON listings(status, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS orders_buyer_idx ON orders(buyer_id, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS orders_seller_idx ON orders(seller_id, created_at DESC)",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT ''",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS level INTEGER",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS skins TEXT DEFAULT ''",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS weapons TEXT DEFAULT ''",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS premium BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS reject_note TEXT",
+        """CREATE TABLE IF NOT EXISTS listing_images (
+            id SERIAL PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+            image_key TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0
+        )""",
+        "CREATE INDEX IF NOT EXISTS listing_images_idx ON listing_images(listing_id, position)",
     ]
     with Database() as db:
         for statement in schema:
@@ -563,6 +404,7 @@ def home():
     term = request.args.get("q", "").strip()[:100]
     lo = request.args.get("min", "").strip()
     hi = request.args.get("max", "").strip()
+    lvl = request.args.get("lvl", "").strip()
     sort = request.args.get("sort", "new")
     try:
         page_no = max(1, int(request.args.get("page", "1")))
@@ -588,6 +430,12 @@ def home():
             params.append(float(hi))
         except ValueError:
             hi = ""
+    if lvl:
+        try:
+            conditions.append("l.level >= %s")
+            params.append(int(lvl))
+        except ValueError:
+            lvl = ""
     order_by = "l.created_at DESC"
     if sort == "low":
         order_by = "l.price ASC,l.created_at DESC"
@@ -595,7 +443,7 @@ def home():
         order_by = "l.price DESC,l.created_at DESC"
     where = " AND ".join(conditions)
     page_size = 12
-    premium, latest = [], []
+    featured, top_sellers = [], []
     with Database() as db:
         total = db.one(
             f"SELECT COUNT(*) AS n FROM listings l JOIN users u ON u.id=l.seller_id WHERE {where}",
@@ -613,18 +461,34 @@ def home():
             "active": db.one("SELECT COUNT(*) AS n FROM listings WHERE status='active'")["n"],
             "sales": db.one("SELECT COUNT(*) AS n FROM orders WHERE status='completed'")["n"],
         }
-        if not (game or term or lo or hi or page_no > 1):
-            card_sql = f"""SELECT l.*,u.name AS seller_name,{RATING_SQL}
-                FROM listings l JOIN users u ON u.id=l.seller_id
-                WHERE l.status='active' AND u.banned=FALSE ORDER BY {{}} LIMIT 8"""
-            premium = db.all(card_sql.format("l.price DESC"))
-            latest = db.all(card_sql.format("l.created_at DESC"))
+        featured = db.all(
+            f"""SELECT l.*,u.name AS seller_name,{RATING_SQL} FROM listings l
+                JOIN users u ON u.id=l.seller_id
+                WHERE l.status='active' AND u.banned=FALSE AND (l.featured OR l.premium)
+                ORDER BY l.premium DESC,l.created_at DESC LIMIT 8"""
+        )
+        rows = db.all(
+            """SELECT u.id,u.name,
+               (SELECT COUNT(*) FROM orders o WHERE o.seller_id=u.id AND o.status='completed') AS sales,
+               COALESCE((SELECT AVG(rating) FROM reviews r WHERE r.seller_id=u.id),0) AS rating,
+               (SELECT COUNT(*) FROM disputes d JOIN orders o ON o.id=d.order_id WHERE o.seller_id=u.id) AS disputes
+               FROM users u JOIN sellers s ON s.user_id=u.id
+               WHERE s.status='approved' AND u.banned=FALSE"""
+        )
+        for r in rows:
+            if r["sales"] > 0 and r["rating"]:
+                trust = float(r["rating"]) / 5 * 100 - (r["disputes"] / r["sales"]) * 30
+                top_sellers.append({"id": r["id"], "name": r["name"], "sales": r["sales"],
+                                    "rating": round(float(r["rating"]), 1),
+                                    "trust": int(max(0, min(100, round(trust))))})
+        top_sellers.sort(key=lambda x: (x["trust"], x["sales"]), reverse=True)
+        top_sellers = top_sellers[:5]
     counts = {r["game"]: r["n"] for r in count_rows}
     pages = max(1, math.ceil(total / page_size))
     return render_page(
         "home.html", listings=listings, games=GAMES, counts=counts, stats=stats,
         game=game, term=term, lo=lo, hi=hi, sort=sort,
-        page=page_no, pages=pages, total=total, premium=premium, latest=latest,
+        page=page_no, pages=pages, total=total, lvl=lvl, featured=featured, top_sellers=top_sellers,
     )
 
 
@@ -639,7 +503,14 @@ def listing_detail(listing_id):
         )
     if not listing:
         abort(404)
-    return render_page("listing.html", l=listing, rating=seller_rating(listing["seller_id"]))
+    viewer = current_user()
+    if listing["status"] in ("pending", "rejected", "removed") and not (
+        viewer and (viewer["role"] == "admin" or viewer["id"] == listing["seller_id"])
+    ):
+        abort(404)
+    with Database() as db:
+        images = db.all("SELECT image_key FROM listing_images WHERE listing_id=%s ORDER BY position", (listing_id,))
+    return render_page("listing.html", l=listing, images=images, rating=seller_rating(listing["seller_id"]))
 
 
 @app.route("/seller/<int:seller_id>")
@@ -819,26 +690,50 @@ def sell_status():
 def sell_new():
     if request.method == "POST":
         require_csrf()
+        user = current_user()
         game = request.form.get("game", "").upper()
         title = request.form.get("title", "").strip()[:120]
         description = request.form.get("description", "").strip()[:5000]
+        tier = request.form.get("tier", "").strip()[:40]
+        skins = request.form.get("skins", "").strip()[:500]
+        weapons = request.form.get("weapons", "").strip()[:500]
+        try:
+            level = int(request.form.get("level") or 0)
+        except ValueError:
+            level = -1
         try:
             price = float(request.form.get("price", "0"))
         except ValueError:
             price = 0
-        if game not in GAMES or len(title) < 4 or price <= 0 or price > 10000000:
-            flash("Check the game, title and price. Price must be greater than zero.")
+        files = [f for f in request.files.getlist("images") if f and f.filename][:MAX_IMAGES]
+        if game not in GAMES or len(title) < 4 or price <= 0 or price > 10000000 or level < 0 or level > 1000:
+            flash("Check the game, title, level and price. Price must be greater than zero.")
+        elif not files:
+            flash("Add at least one screenshot of the account.")
         else:
             try:
-                image_key = upload_image(request.files.get("image")) if request.files.get("image") else None
+                keys = []
+                for f in files:
+                    f.seek(0, 2)
+                    size = f.tell()
+                    f.seek(0)
+                    if size > MAX_IMAGE_BYTES:
+                        raise ValueError("Each image must be 5 MB or smaller.")
+                    keys.append(upload_image(f))
+                status = "active" if user["role"] == "admin" else "pending"
                 with Database() as db:
-                    db.execute(
-                        """INSERT INTO listings(seller_id,game,title,description,price,image_key)
-                           VALUES(%s,%s,%s,%s,%s,%s)""",
-                        (current_user()["id"], game, title, description, price, image_key),
+                    row = db.one(
+                        """INSERT INTO listings(seller_id,game,title,description,price,image_key,status,tier,level,skins,weapons)
+                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                        (user["id"], game, title, description, price, keys[0], status, tier, level or None, skins, weapons),
                     )
-                flash("Your listing is now published.")
-                return redirect(url_for("home"))
+                    for pos, key in enumerate(keys):
+                        db.execute(
+                            "INSERT INTO listing_images(listing_id,image_key,position) VALUES(%s,%s,%s)",
+                            (row["id"], key, pos),
+                        )
+                flash("Listing submitted. It will appear once an admin approves it." if status == "pending" else "Your listing is now published.")
+                return redirect(url_for("dashboard"))
             except ValueError as exc:
                 flash(str(exc))
             except Exception:
@@ -861,17 +756,25 @@ def sell_edit(listing_id):
         require_csrf()
         title = request.form.get("title", "").strip()[:120]
         description = request.form.get("description", "").strip()[:5000]
+        tier = request.form.get("tier", "").strip()[:40]
+        skins = request.form.get("skins", "").strip()[:500]
+        weapons = request.form.get("weapons", "").strip()[:500]
+        try:
+            level = int(request.form.get("level") or 0)
+        except ValueError:
+            level = -1
         try:
             price = float(request.form.get("price", "0"))
         except ValueError:
             price = 0
-        if len(title) < 4 or price <= 0:
-            flash("Enter a valid title and price.")
+        if len(title) < 4 or price <= 0 or level < 0 or level > 1000:
+            flash("Enter a valid title, level and price.")
         else:
             with Database() as db:
                 db.execute(
-                    "UPDATE listings SET title=%s,description=%s,price=%s WHERE id=%s",
-                    (title, description, price, listing_id),
+                    """UPDATE listings SET title=%s,description=%s,price=%s,tier=%s,level=%s,skins=%s,weapons=%s
+                       WHERE id=%s""",
+                    (title, description, price, tier, level or None, skins, weapons, listing_id),
                 )
             flash("Listing updated.")
             return redirect(url_for("listing_detail", listing_id=listing_id))
@@ -1083,6 +986,14 @@ def admin_dashboard():
             "volume": db.one("SELECT COALESCE(SUM(amount),0) AS n FROM orders WHERE status='completed'")["n"],
             "held": db.one("SELECT COALESCE(SUM(amount),0) AS n FROM orders WHERE payout_status='held' AND status='completed'")["n"],
         }
+        pending_listings = db.all(
+            """SELECT l.id,l.title,l.game,l.price,l.tier,l.level,u.name AS seller_name FROM listings l
+               JOIN users u ON u.id=l.seller_id WHERE l.status='pending' ORDER BY l.created_at ASC"""
+        )
+        live_listings = db.all(
+            """SELECT l.id,l.title,l.game,l.price,l.featured,l.premium,u.name AS seller_name FROM listings l
+               JOIN users u ON u.id=l.seller_id WHERE l.status='active' ORDER BY l.created_at DESC LIMIT 40"""
+        )
         sellers = db.all(
             """SELECT u.id AS user_id,u.name,u.phone,s.status FROM sellers s
                JOIN users u ON u.id=s.user_id WHERE s.status='pending' ORDER BY s.created_at ASC"""
@@ -1107,9 +1018,33 @@ def admin_dashboard():
                 "SELECT id,name,phone,role,banned FROM users ORDER BY created_at DESC LIMIT 100"
             )
     return render_page(
-        "admin.html", stats=stats, sellers=sellers, orders=orders,
+        "admin.html", stats=stats, sellers=sellers, pending_listings=pending_listings, live_listings=live_listings, orders=orders,
         disputes=disputes, users=users, term=term, now=datetime.now(timezone.utc),
     )
+
+
+@app.route("/admin/listing/<int:listing_id>/<action>", methods=["POST"])
+@admin_required
+def admin_listing_action(listing_id, action):
+    require_csrf()
+    with Database() as db:
+        if not db.one("SELECT id FROM listings WHERE id=%s", (listing_id,)):
+            abort(404)
+        if action == "approve":
+            db.execute("UPDATE listings SET status='active',reject_note=NULL WHERE id=%s", (listing_id,))
+        elif action == "reject":
+            note = request.form.get("note", "").strip()[:300]
+            db.execute("UPDATE listings SET status='rejected',reject_note=%s WHERE id=%s", (note, listing_id))
+        elif action == "feature":
+            db.execute("UPDATE listings SET featured=NOT featured WHERE id=%s", (listing_id,))
+        elif action == "premium":
+            db.execute("UPDATE listings SET premium=NOT premium WHERE id=%s", (listing_id,))
+        elif action == "remove":
+            db.execute("UPDATE listings SET status='removed' WHERE id=%s", (listing_id,))
+        else:
+            abort(404)
+    flash("Listing updated.")
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/admin/kyc/<int:user_id>")
@@ -1282,7 +1217,7 @@ def not_found(error):
 
 @app.errorhandler(413)
 def too_large(error):
-    flash("That upload is too large. Maximum upload size is 12 MB.")
+    flash("That upload is too large. Maximum total upload size is 32 MB.")
     return redirect(request.referrer or url_for("home"))
 
 
