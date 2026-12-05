@@ -187,22 +187,75 @@ SCHEMA = [
         rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), comment TEXT DEFAULT '',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )""",
-    "CREATE INDEX IF NOT EXISTS listings_status_created_idx ON listings(status, created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS orders_buyer_idx ON orders(buyer_id, created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS orders_seller_idx ON orders(seller_id, created_at DESC)",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT ''",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS level INTEGER",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS skins TEXT DEFAULT ''",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS weapons TEXT DEFAULT ''",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS premium BOOLEAN NOT NULL DEFAULT FALSE",
-    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS reject_note TEXT",
     """CREATE TABLE IF NOT EXISTS listing_images (
         id SERIAL PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
         image_key TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0
     )""",
-    "CREATE INDEX IF NOT EXISTS listing_images_idx ON listing_images(listing_id, position)",
+
 ]
+
+# Older versions of the app created some tables with fewer columns. CREATE TABLE IF NOT EXISTS
+# never adds columns to an existing table, so every column is added here if it is missing.
+# Each statement runs on its own and a failure is logged but never stops the site.
+def _add(table, definitions):
+    return [f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {d}" for d in definitions]
+
+
+MIGRATIONS = (
+    _add("users", [
+        "name TEXT NOT NULL DEFAULT ''", "password_hash TEXT NOT NULL DEFAULT ''",
+        "role TEXT NOT NULL DEFAULT 'buyer'", "banned BOOLEAN NOT NULL DEFAULT FALSE",
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    ])
+    + _add("sellers", [
+        "facebook_url TEXT NOT NULL DEFAULT ''", "nrc_number TEXT NOT NULL DEFAULT ''",
+        "nrc_photo_key TEXT", "selfie_key TEXT", "status TEXT NOT NULL DEFAULT 'pending'",
+        "note TEXT", "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    ])
+    + _add("listings", [
+        "seller_id INTEGER", "game TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''",
+        "description TEXT DEFAULT ''", "price NUMERIC(12,2) NOT NULL DEFAULT 0", "image_key TEXT",
+        "status TEXT NOT NULL DEFAULT 'active'", "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+        "tier TEXT DEFAULT ''", "level INTEGER", "skins TEXT DEFAULT ''", "weapons TEXT DEFAULT ''",
+        "featured BOOLEAN NOT NULL DEFAULT FALSE", "premium BOOLEAN NOT NULL DEFAULT FALSE",
+        "reject_note TEXT",
+    ])
+    + _add("orders", [
+        "listing_id INTEGER", "buyer_id INTEGER", "seller_id INTEGER",
+        "title TEXT NOT NULL DEFAULT ''", "amount NUMERIC(12,2) NOT NULL DEFAULT 0",
+        "status TEXT NOT NULL DEFAULT 'awaiting_payment'", "payout_status TEXT NOT NULL DEFAULT 'held'",
+        "payout_release_at TIMESTAMPTZ", "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+        "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    ])
+    + _add("messages", [
+        "order_id INTEGER", "sender_id INTEGER", "body TEXT NOT NULL DEFAULT ''",
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    ])
+    + _add("disputes", [
+        "order_id INTEGER", "opened_by INTEGER", "reason TEXT NOT NULL DEFAULT ''",
+        "status TEXT NOT NULL DEFAULT 'open'", "resolution TEXT",
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()", "resolved_at TIMESTAMPTZ",
+    ])
+    + _add("reviews", [
+        "order_id INTEGER", "seller_id INTEGER", "buyer_id INTEGER",
+        "rating INTEGER NOT NULL DEFAULT 5", "comment TEXT DEFAULT ''",
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+    ])
+    + _add("listing_images", ["listing_id INTEGER", "image_key TEXT", "position INTEGER NOT NULL DEFAULT 0"])
+    + [
+        # Fill in details for orders that were created before these columns existed.
+        "UPDATE orders o SET title=l.title,amount=l.price FROM listings l "
+        "WHERE o.listing_id=l.id AND (o.title='' OR o.amount=0)",
+        # The code uses ON CONFLICT on these columns, so they must be unique.
+        "CREATE UNIQUE INDEX IF NOT EXISTS sellers_user_id_uniq ON sellers(user_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS disputes_order_id_uniq ON disputes(order_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS reviews_order_id_uniq ON reviews(order_id)",
+        "CREATE INDEX IF NOT EXISTS listings_status_created_idx ON listings(status, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS orders_buyer_idx ON orders(buyer_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS orders_seller_idx ON orders(seller_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS listing_images_idx ON listing_images(listing_id, position)",
+    ]
+)
 
 
 def init_database():
@@ -214,6 +267,14 @@ def init_database():
         db.execute("SELECT pg_advisory_xact_lock(48151623)")
         for statement in SCHEMA:
             db.execute(statement)
+        for statement in MIGRATIONS:
+            db.execute("SAVEPOINT migration")
+            try:
+                db.execute(statement)
+                db.execute("RELEASE SAVEPOINT migration")
+            except psycopg2.Error as exc:
+                db.execute("ROLLBACK TO SAVEPOINT migration")
+                app.logger.warning("Skipped database update: %s (%s)", statement[:80], str(exc).strip()[:120])
     _db_ready = True
 
 
@@ -907,6 +968,13 @@ def account():
 
 # ------------------------------ Seller onboarding -------------------------
 
+def error_hint(exc):
+    text = type(exc).__name__
+    if os.environ.get("SHOW_ERRORS") == "1":
+        text += ": " + (str(exc).strip().splitlines() or [""])[0][:200]
+    return text
+
+
 def clean_facebook_url(value):
     value = (value or "").strip()
     if value and not value.lower().startswith(("http://", "https://")):
@@ -952,9 +1020,9 @@ def sell_apply():
                 return redirect(url_for("sell_status"))
             except ValueError as exc:       # includes StorageError
                 flash(str(exc))
-            except Exception:
+            except Exception as exc:
                 app.logger.exception("Seller application failed")
-                flash("We could not save your application. Please try again in a minute.")
+                flash(f"We could not save your application ({error_hint(exc)}). Please try again in a minute.")
     rejected = bool(existing and existing["status"] == "rejected")
     return render_page("sell_apply.html", rejected=rejected)
 
@@ -1006,9 +1074,9 @@ def sell_new():
                 return redirect(url_for("dashboard"))
             except ValueError as exc:       # includes StorageError
                 flash(str(exc))
-            except Exception:
+            except Exception as exc:
                 app.logger.exception("Create listing failed")
-                flash("Could not publish your listing. Please try again.")
+                flash(f"Could not publish your listing ({error_hint(exc)}). Please try again.")
     return render_page("sell_new.html", games=GAMES)
 
 
