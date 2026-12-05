@@ -590,8 +590,15 @@ def urlencode_without_page(args):
     return result + ("&" if result else "")
 
 
+ADMIN_TEMPLATES = ("admin.html", "kyc.html")
+
+
 def render_page(template_name, **context):
     user = current_user()
+    if template_name in ADMIN_TEMPLATES and is_admin():
+        # The admin panel has no marketplace account, so give its templates an admin identity.
+        user = {"id": 0, "name": "Admin", "phone": ADMIN_PHONE or ADMIN_USERNAME,
+                "role": "admin", "banned": False}
     context.setdefault("user", user)
     context.setdefault("is_approved", seller_approved())
     context.setdefault("is_admin", is_admin())
@@ -1512,7 +1519,11 @@ def too_large(error):
 
 @app.errorhandler(500)
 def server_error(error):
-    return error_page("Something went wrong. Please try again.", 500)
+    detail = ""
+    if is_admin():                      # only the logged-in admin sees the technical reason
+        original = getattr(error, "original_exception", None) or error
+        detail = f" [{type(original).__name__}: {original}]"
+    return error_page("Something went wrong. Please try again." + detail, 500)
 
 
 if __name__ == "__main__":
