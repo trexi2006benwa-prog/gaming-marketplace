@@ -1,36 +1,42 @@
 """
-ZedGames Flask backend (single file, with the v2 gaming theme built in).
-Keep this file beside pages.py.
+ZedGames Flask backend (single file). Keep this file beside pages.py.
 
-Render environment variables:
-  DATABASE_URL, SECRET_KEY, ADMIN_PHONE, ADMIN_PASSWORD,
-  B2_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET, B2_ENDPOINT
+Render environment variables
+  Required : DATABASE_URL, SECRET_KEY, ADMIN_PASSWORD,
+             B2_KEY_ID, B2_APPLICATION_KEY, B2_BUCKET, B2_ENDPOINT
+  Admin    : ADMIN_USERNAME (optional; if empty, ADMIN_PHONE is used as the
+             admin username). The admin panel has its OWN login at /admin/login
+             and is completely separate from normal user accounts.
+  Optional : COOKIE_SECURE (default "true"), B2_REGION
 
 Install: Flask gunicorn psycopg2-binary boto3
 Start command: gunicorn app:app
 """
 
+import hashlib
+import hmac
+import math
 import os
 import re
-import math
-import uuid
-import hmac
 import secrets
-from datetime import datetime, timedelta, timezone
+import time
+import uuid
+from datetime import datetime, timezone
 from functools import wraps
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import boto3
 import psycopg2
-from psycopg2.extras import RealDictCursor
-from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.utils import secure_filename
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from flask import (
-    Flask, request, redirect, url_for, session, flash,
-    render_template_string, abort
+    Flask, abort, flash, g, redirect, render_template_string, request,
+    session, url_for,
 )
+from jinja2 import DictLoader
+from markupsafe import escape
+from psycopg2.extras import RealDictCursor
+from werkzeug.security import check_password_hash, generate_password_hash
 
 try:
     from pages import TEMPLATES
@@ -38,45 +44,63 @@ except ImportError as exc:
     raise RuntimeError("pages.py must be in the same folder as app.py.") from exc
 
 
-
 # ------------------------------ Configuration ------------------------------
 
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "").strip()
+ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "").strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+B2_KEY_ID = os.environ.get("B2_KEY_ID", "").strip()
+B2_APPLICATION_KEY = os.environ.get("B2_APPLICATION_KEY", "").strip()
+B2_BUCKET = os.environ.get("B2_BUCKET", "zedgames").strip()
+B2_ENDPOINT = os.environ.get("B2_ENDPOINT", "https://s3.eu-central-003.backblazeb2.com").strip()
+if B2_ENDPOINT and not B2_ENDPOINT.startswith("http"):
+    B2_ENDPOINT = "https://" + B2_ENDPOINT
+
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+
+_secret = os.environ.get("SECRET_KEY", "")
+if not _secret:
+    # A random key per worker would log people out at random. Derive a stable one
+    # instead, but please set SECRET_KEY in Render.
+    app.logger.warning("SECRET_KEY is not set in Render -> Environment. Please add it.")
+    _secret = hashlib.sha256(("zedgames|" + DATABASE_URL).encode()).hexdigest()
+app.secret_key = _secret
+
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "true").lower() == "true"
-
-DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
-ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "").strip()
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-B2_KEY_ID = os.environ.get("B2_KEY_ID", "")
-B2_APPLICATION_KEY = os.environ.get("B2_APPLICATION_KEY", "")
-B2_BUCKET = os.environ.get("B2_BUCKET", "zedgames")
-B2_ENDPOINT = os.environ.get("B2_ENDPOINT", "https://s3.eu-central-003.backblazeb2.com")
+app.jinja_loader = DictLoader(TEMPLATES)
 
 GAMES = ("CODM", "PUBG")
-IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 PAYOUT_HOLD_DAYS = 7
 ORDER_EXPIRY_MINUTES = 30
 AUTO_CONFIRM_HOURS = 48
 MAX_IMAGES = 6
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_BYTES = 5 * 1024 * 1024        # listing screenshots
+KYC_MAX_BYTES = 10 * 1024 * 1024         # NRC photo and face photo (phone photos are big)
+ADMIN_SESSION_HOURS = 8
+MAINTENANCE_SECONDS = 30
+
 _db_ready = False
 _s3 = None
+_last_maintenance = 0.0
+_admin_failures = {}
 
 
 # ------------------------------ Database ------------------------------------
 
 def db_connect():
     if not DATABASE_URL:
-        raise RuntimeError("DATABASE_URL is missing in Render → Environment.")
+        raise RuntimeError("DATABASE_URL is missing in Render -> Environment.")
+    kwargs = {}
+    if "sslmode=" not in DATABASE_URL:
+        local = "@localhost" in DATABASE_URL or "@127.0.0.1" in DATABASE_URL
+        kwargs["sslmode"] = "prefer" if local else "require"
     return psycopg2.connect(
-        DATABASE_URL,
-        sslmode="require" if ("dpg-" in DATABASE_URL or "render.com" in DATABASE_URL) else "prefer",
-        cursor_factory=RealDictCursor,
-        connect_timeout=15,
+        DATABASE_URL, cursor_factory=RealDictCursor, connect_timeout=15, **kwargs
     )
 
 
@@ -120,90 +144,81 @@ def phone_normalise(value):
     return digits
 
 
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'buyer',
+        banned BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS sellers (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        facebook_url TEXT NOT NULL DEFAULT '', nrc_number TEXT NOT NULL DEFAULT '',
+        nrc_photo_key TEXT, selfie_key TEXT, status TEXT NOT NULL DEFAULT 'pending',
+        note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS listings (
+        id SERIAL PRIMARY KEY, seller_id INTEGER NOT NULL REFERENCES users(id),
+        game TEXT NOT NULL, title TEXT NOT NULL, description TEXT DEFAULT '',
+        price NUMERIC(12,2) NOT NULL CHECK(price > 0), image_key TEXT,
+        status TEXT NOT NULL DEFAULT 'active', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS orders (
+        id SERIAL PRIMARY KEY, listing_id INTEGER REFERENCES listings(id),
+        buyer_id INTEGER NOT NULL REFERENCES users(id), seller_id INTEGER NOT NULL REFERENCES users(id),
+        title TEXT NOT NULL, amount NUMERIC(12,2) NOT NULL,
+        status TEXT NOT NULL DEFAULT 'awaiting_payment',
+        payout_status TEXT NOT NULL DEFAULT 'held', payout_release_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS messages (
+        id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        sender_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    """CREATE TABLE IF NOT EXISTS disputes (
+        id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+        opened_by INTEGER NOT NULL REFERENCES users(id), reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open', resolution TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), resolved_at TIMESTAMPTZ
+    )""",
+    """CREATE TABLE IF NOT EXISTS reviews (
+        id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+        seller_id INTEGER NOT NULL REFERENCES users(id), buyer_id INTEGER NOT NULL REFERENCES users(id),
+        rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), comment TEXT DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    "CREATE INDEX IF NOT EXISTS listings_status_created_idx ON listings(status, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS orders_buyer_idx ON orders(buyer_id, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS orders_seller_idx ON orders(seller_id, created_at DESC)",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT ''",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS level INTEGER",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS skins TEXT DEFAULT ''",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS weapons TEXT DEFAULT ''",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS premium BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS reject_note TEXT",
+    """CREATE TABLE IF NOT EXISTS listing_images (
+        id SERIAL PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+        image_key TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS listing_images_idx ON listing_images(listing_id, position)",
+]
+
+
 def init_database():
     global _db_ready
     if _db_ready:
         return
-    schema = [
-        """CREATE TABLE IF NOT EXISTS users (
-            id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'buyer',
-            banned BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
-        """CREATE TABLE IF NOT EXISTS sellers (
-            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-            facebook_url TEXT NOT NULL DEFAULT '', nrc_number TEXT NOT NULL DEFAULT '',
-            nrc_photo_key TEXT, selfie_key TEXT, status TEXT NOT NULL DEFAULT 'pending',
-            note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
-        """CREATE TABLE IF NOT EXISTS listings (
-            id SERIAL PRIMARY KEY, seller_id INTEGER NOT NULL REFERENCES users(id),
-            game TEXT NOT NULL, title TEXT NOT NULL, description TEXT DEFAULT '',
-            price NUMERIC(12,2) NOT NULL CHECK(price > 0), image_key TEXT,
-            status TEXT NOT NULL DEFAULT 'active', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
-        """CREATE TABLE IF NOT EXISTS orders (
-            id SERIAL PRIMARY KEY, listing_id INTEGER REFERENCES listings(id),
-            buyer_id INTEGER NOT NULL REFERENCES users(id), seller_id INTEGER NOT NULL REFERENCES users(id),
-            title TEXT NOT NULL, amount NUMERIC(12,2) NOT NULL,
-            status TEXT NOT NULL DEFAULT 'awaiting_payment',
-            payout_status TEXT NOT NULL DEFAULT 'held', payout_release_at TIMESTAMPTZ,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
-        """CREATE TABLE IF NOT EXISTS messages (
-            id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-            sender_id INTEGER NOT NULL REFERENCES users(id), body TEXT NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
-        """CREATE TABLE IF NOT EXISTS disputes (
-            id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
-            opened_by INTEGER NOT NULL REFERENCES users(id), reason TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'open', resolution TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), resolved_at TIMESTAMPTZ
-        )""",
-        """CREATE TABLE IF NOT EXISTS reviews (
-            id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
-            seller_id INTEGER NOT NULL REFERENCES users(id), buyer_id INTEGER NOT NULL REFERENCES users(id),
-            rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), comment TEXT DEFAULT '',
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )""",
-        "CREATE INDEX IF NOT EXISTS listings_status_created_idx ON listings(status, created_at DESC)",
-        "CREATE INDEX IF NOT EXISTS orders_buyer_idx ON orders(buyer_id, created_at DESC)",
-        "CREATE INDEX IF NOT EXISTS orders_seller_idx ON orders(seller_id, created_at DESC)",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT ''",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS level INTEGER",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS skins TEXT DEFAULT ''",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS weapons TEXT DEFAULT ''",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT FALSE",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS premium BOOLEAN NOT NULL DEFAULT FALSE",
-        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS reject_note TEXT",
-        """CREATE TABLE IF NOT EXISTS listing_images (
-            id SERIAL PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
-            image_key TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0
-        )""",
-        "CREATE INDEX IF NOT EXISTS listing_images_idx ON listing_images(listing_id, position)",
-    ]
     with Database() as db:
-        for statement in schema:
+        # Stops two gunicorn workers creating the tables at the same moment.
+        db.execute("SELECT pg_advisory_xact_lock(48151623)")
+        for statement in SCHEMA:
             db.execute(statement)
-        # Create the first administrator once, or restore admin role for configured phone.
-        if ADMIN_PHONE and ADMIN_PASSWORD:
-            admin_phone = phone_normalise(ADMIN_PHONE)
-            admin = db.one("SELECT id FROM users WHERE phone=%s", (admin_phone,))
-            if not admin:
-                db.execute(
-                    "INSERT INTO users(name,phone,password_hash,role) VALUES(%s,%s,%s,'admin')",
-                    ("ZedGames Admin", admin_phone, generate_password_hash(ADMIN_PASSWORD)),
-                )
-            else:
-                db.execute("UPDATE users SET role='admin' WHERE phone=%s", (admin_phone,))
     _db_ready = True
 
 
-@app.before_request
-def before_request():
-    init_database()
-    # Expire unpaid orders and auto-confirm old deliveries.
+def run_maintenance():
+    """Expire unpaid orders and auto-confirm deliveries nobody disputed."""
     with Database() as db:
         db.execute(
             """UPDATE orders SET status='cancelled',updated_at=NOW()
@@ -211,49 +226,134 @@ def before_request():
                AND created_at < NOW() - (%s * INTERVAL '1 minute')""",
             (ORDER_EXPIRY_MINUTES,),
         )
-        db.execute(
+        confirmed = db.all(
             """UPDATE orders o SET status='completed',payout_status='held',
                payout_release_at=NOW() + (%s * INTERVAL '1 day'),updated_at=NOW()
                WHERE o.status='delivered'
                AND o.updated_at < NOW() - (%s * INTERVAL '1 hour')
-               AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.order_id=o.id AND d.status='open')""",
+               AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.order_id=o.id AND d.status='open')
+               RETURNING o.listing_id""",
             (PAYOUT_HOLD_DAYS, AUTO_CONFIRM_HOURS),
         )
+        for row in confirmed:
+            if row["listing_id"]:
+                db.execute("UPDATE listings SET status='sold' WHERE id=%s", (row["listing_id"],))
+
+
+@app.before_request
+def before_request():
+    global _last_maintenance
+    init_database()
+    now = time.time()
+    if now - _last_maintenance >= MAINTENANCE_SECONDS:
+        _last_maintenance = now
+        try:
+            run_maintenance()
+        except Exception:
+            app.logger.exception("Maintenance job failed")
+
+
+@app.after_request
+def security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # ------------------------------ Backblaze storage ---------------------------
+
+class StorageError(ValueError):
+    """An upload problem whose message is safe to show to the user."""
+
+
+def b2_region():
+    match = re.search(r"s3\.([a-z0-9-]+)\.backblazeb2\.com", B2_ENDPOINT)
+    if match:
+        return match.group(1)
+    return os.environ.get("B2_REGION", "eu-central-003")
+
 
 def storage_client():
     global _s3
     if not (B2_KEY_ID and B2_APPLICATION_KEY and B2_BUCKET and B2_ENDPOINT):
         return None
     if _s3 is None:
+        base = dict(
+            signature_version="s3v4",
+            retries={"max_attempts": 3},
+            connect_timeout=10,
+            read_timeout=60,
+        )
+        try:
+            # Newer boto3 adds checksum headers that Backblaze B2 rejects.
+            config = Config(
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+                **base,
+            )
+        except TypeError:
+            config = Config(**base)  # older boto3 does not know these options
         _s3 = boto3.client(
             "s3",
             endpoint_url=B2_ENDPOINT,
             aws_access_key_id=B2_KEY_ID,
             aws_secret_access_key=B2_APPLICATION_KEY,
-            region_name="eu-central-003",
-            config=Config(signature_version="s3v4"),
+            region_name=b2_region(),
+            config=config,
         )
     return _s3
 
 
-def upload_image(upload, private=False):
+def looks_like_image(head):
+    return (
+        head.startswith(b"\xff\xd8\xff")
+        or head.startswith(b"\x89PNG\r\n\x1a\n")
+        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+    )
+
+
+def storage_error_message(exc):
+    code = ""
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code", "")
+    label = code or type(exc).__name__
+    if code in ("InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied",
+                "NoSuchBucket", "AuthorizationHeaderMalformed", "InvalidBucketName"):
+        return f"Image storage rejected the upload ({label}). The site owner must check the Backblaze settings in Render."
+    return f"Image upload failed ({label}). Please try again."
+
+
+def upload_image(upload, private=False, max_bytes=MAX_IMAGE_BYTES):
+    """Validate an uploaded image and store it in Backblaze. Returns the key."""
     if not upload or not upload.filename:
         return None
-    filename = secure_filename(upload.filename)
-    if "." not in filename or filename.rsplit(".", 1)[1].lower() not in IMAGE_EXTENSIONS:
+    ext = upload.filename.rsplit(".", 1)[-1].lower() if "." in upload.filename else ""
+    if ext not in IMAGE_TYPES:
         raise ValueError("Images must be JPG, PNG or WEBP.")
+    stream = upload.stream
+    stream.seek(0, os.SEEK_END)
+    size = stream.tell()
+    stream.seek(0)
+    if size == 0:
+        raise ValueError("One of the images is empty. Choose the photo again.")
+    if size > max_bytes:
+        raise ValueError(f"Each image must be {max_bytes // (1024 * 1024)} MB or smaller.")
+    header = stream.read(12)
+    stream.seek(0)
+    if not looks_like_image(header):
+        raise ValueError("That file is not a real JPG, PNG or WEBP image.")
     client = storage_client()
     if not client:
-        raise ValueError("Backblaze is not configured yet. Add the B2 settings in Render.")
-    ext = filename.rsplit(".", 1)[1].lower()
+        raise StorageError("Image storage is not set up yet. The site owner must add the B2 settings in Render.")
     key = ("private/" if private else "listings/") + uuid.uuid4().hex + "." + ext
-    client.upload_fileobj(
-        upload, B2_BUCKET, key,
-        ExtraArgs={"ContentType": upload.mimetype or "application/octet-stream"},
-    )
+    try:
+        client.upload_fileobj(stream, B2_BUCKET, key, ExtraArgs={"ContentType": IMAGE_TYPES[ext]})
+    except (ClientError, BotoCoreError) as exc:
+        app.logger.exception("Backblaze upload failed")
+        raise StorageError(storage_error_message(exc)) from exc
     return key
 
 
@@ -269,12 +369,12 @@ def file_url(key, seconds=300):
             Params={"Bucket": B2_BUCKET, "Key": key},
             ExpiresIn=max(60, min(int(seconds), 86400)),
         )
-    except ClientError:
+    except (ClientError, BotoCoreError):
         app.logger.exception("Could not create Backblaze download URL")
         return ""
 
 
-# ------------------------------ Helpers / security -------------------------
+# ------------------------------ Security helpers ----------------------------
 
 def csrf_token():
     if "_csrf" not in session:
@@ -286,30 +386,59 @@ def require_csrf():
     expected = session.get("_csrf", "")
     supplied = request.form.get("csrf", "")
     if not expected or not supplied or not hmac.compare_digest(expected, supplied):
-        abort(400, description="Your form session expired. Go back and try again.")
+        abort(400, description="Your form session expired. Go back, refresh the page and try again.")
 
+
+def safe_next(default_endpoint):
+    destination = request.args.get("next", "")
+    if destination.startswith("/") and not destination.startswith("//") and "\\" not in destination:
+        return destination
+    return url_for(default_endpoint)
+
+
+def client_ip():
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    return (forwarded.split(",")[0].strip() or request.remote_addr or "unknown")
+
+
+# ------------------------------ User accounts -------------------------------
 
 def current_user():
+    """The logged-in marketplace user (cached for the request)."""
+    if "user" in g:
+        return g.user
+    user = None
     uid = session.get("uid")
-    if not uid:
-        return None
-    with Database() as db:
-        user = db.one("SELECT id,name,phone,role,banned FROM users WHERE id=%s", (uid,))
-    if not user or user["banned"]:
-        session.clear()
-        return None
+    if uid:
+        with Database() as db:
+            row = db.one("SELECT id,name,phone,role,banned FROM users WHERE id=%s", (uid,))
+        if row and not row["banned"]:
+            user = row
+        else:
+            session.pop("uid", None)
+    g.user = user
     return user
 
 
-def is_approved(user=None):
-    user = user or current_user()
-    if not user:
-        return False
-    if user["role"] == "admin":
-        return True
-    with Database() as db:
-        seller = db.one("SELECT status FROM sellers WHERE user_id=%s", (user["id"],))
-    return bool(seller and seller["status"] == "approved")
+def start_user_session(uid):
+    session["uid"] = uid
+    session["_csrf"] = secrets.token_urlsafe(32)
+    g.pop("user", None)
+    g.pop("approved", None)
+
+
+def seller_approved():
+    """True when the logged-in user is an approved seller (cached for the request)."""
+    if "approved" in g:
+        return g.approved
+    user = current_user()
+    approved = False
+    if user:
+        with Database() as db:
+            seller = db.one("SELECT status FROM sellers WHERE user_id=%s", (user["id"],))
+        approved = bool(seller and seller["status"] == "approved")
+    g.approved = approved
+    return approved
 
 
 def login_required(fn):
@@ -322,50 +451,163 @@ def login_required(fn):
     return wrapped
 
 
-def admin_required(fn):
-    @wraps(fn)
-    def wrapped(*args, **kwargs):
-        user = current_user()
-        if not user or user["role"] != "admin":
-            abort(403)
-        return fn(*args, **kwargs)
-    return wrapped
-
-
 def seller_required(fn):
     @wraps(fn)
     def wrapped(*args, **kwargs):
-        user = current_user()
-        if not user:
-            return redirect(url_for("login"))
-        if not is_approved(user):
+        if not current_user():
+            flash("Please log in to continue.")
+            return redirect(url_for("login", next=request.path))
+        if not seller_approved():
             flash("Your seller application must be approved before you can list accounts.")
             return redirect(url_for("sell_apply"))
         return fn(*args, **kwargs)
     return wrapped
 
 
-def render_page(template_name, **context):
-    user = current_user()
-    context.setdefault("user", user)
-    context.setdefault("is_approved", is_approved(user))
-    context.setdefault("csrf_token", csrf_token)
-    context.setdefault("file_url", file_url)
-    context.setdefault("urlencode_without_page", urlencode_without_page)
-    context.setdefault("request", request)
+# ------------------------------ Admin (separate login) ----------------------
+# The admin panel does not use marketplace accounts at all. It has its own
+# username + password (set in Render) and its own session flag.
 
-    from jinja2 import DictLoader
+def _same(a, b):
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
-    app.jinja_loader = DictLoader(TEMPLATES)
 
-    return app.jinja_env.get_template(template_name).render(**context)
+def _admin_name_key(value):
+    value = (value or "").strip()
+    try:
+        return phone_normalise(value)      # 0977.., 260977.. and +260977.. all match
+    except ValueError:
+        return value.lower()
 
+
+def admin_credentials_ok(username, password):
+    configured = ADMIN_USERNAME or ADMIN_PHONE
+    if not configured or not ADMIN_PASSWORD:
+        return False
+    name_ok = _same(_admin_name_key(username), _admin_name_key(configured))
+    password_ok = _same(password or "", ADMIN_PASSWORD)
+    return name_ok and password_ok
+
+
+def is_admin():
+    started = session.get("admin_at")
+    if not started:
+        return False
+    if time.time() - started > ADMIN_SESSION_HOURS * 3600:
+        session.pop("admin_at", None)
+        return False
+    return True
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if not is_admin():
+            return redirect(url_for("admin_login"))
+        return fn(*args, **kwargs)
+    return wrapped
+
+
+def admin_locked(ip):
+    now = time.time()
+    recent = [t for t in _admin_failures.get(ip, []) if now - t < 600]
+    _admin_failures[ip] = recent
+    return len(recent) >= 5
+
+
+ADMIN_LOGIN_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ZedGames Admin</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;
+background:radial-gradient(circle at 30% 20%,#2a1054,#0b0612 60%);
+font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#f3eefc}
+form{width:100%;max-width:360px;background:#150c24;border:1px solid #3b2468;border-radius:16px;
+padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+h1{margin:0 0 4px;font-size:22px}
+.sub{margin:0 0 18px;color:#a493c4;font-size:14px}
+label{display:block;font-size:13px;color:#c9bbe6;margin:12px 0 6px}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid #3b2468;background:#0d0719;
+color:#fff;font-size:16px}
+input:focus{outline:2px solid #8b5cf6;border-color:#8b5cf6}
+button{width:100%;margin-top:20px;padding:12px;border:0;border-radius:10px;
+background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+.err{margin-top:14px;padding:10px 12px;border-radius:10px;background:#3a1020;color:#fda4af;font-size:14px}
+a{display:block;text-align:center;margin-top:16px;color:#a493c4;font-size:13px;text-decoration:none}
+</style></head><body>
+<form method="post" autocomplete="off">
+<h1>ZedGames Admin</h1><p class="sub">Staff only</p>
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="u">Username or phone</label>
+<input id="u" name="username" autocomplete="username" required autofocus>
+<label for="p">Password</label>
+<input id="p" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Log in</button>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<a href="/">&larr; Back to marketplace</a>
+</form></body></html>"""
+
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    if is_admin():
+        return redirect(url_for("admin_dashboard"))
+    error = ""
+    if request.method == "POST":
+        require_csrf()
+        ip = client_ip()
+        if not (ADMIN_PASSWORD and (ADMIN_USERNAME or ADMIN_PHONE)):
+            error = "Admin login is not set up. Add ADMIN_PASSWORD and ADMIN_USERNAME (or ADMIN_PHONE) in Render -> Environment."
+        elif admin_locked(ip):
+            error = "Too many failed attempts. Wait 10 minutes and try again."
+        elif admin_credentials_ok(request.form.get("username", ""), request.form.get("password", "")):
+            _admin_failures.pop(ip, None)
+            session["admin_at"] = int(time.time())
+            session["_csrf"] = secrets.token_urlsafe(32)
+            return redirect(url_for("admin_dashboard"))
+        else:
+            _admin_failures.setdefault(ip, []).append(time.time())
+            error = "Wrong username or password."
+    return render_template_string(ADMIN_LOGIN_HTML, error=error, csrf=csrf_token())
+
+
+@app.route("/admin/logout")
+def admin_logout():
+    session.pop("admin_at", None)
+    return redirect(url_for("admin_login"))
+
+
+# ------------------------------ Page rendering ------------------------------
 
 def urlencode_without_page(args):
     values = args.to_dict(flat=True)
     values.pop("page", None)
     result = urlencode(values)
     return result + ("&" if result else "")
+
+
+def render_page(template_name, **context):
+    user = current_user()
+    context.setdefault("user", user)
+    context.setdefault("is_approved", seller_approved())
+    context.setdefault("is_admin", is_admin())
+    context.setdefault("csrf_token", csrf_token)
+    context.setdefault("file_url", file_url)
+    context.setdefault("urlencode_without_page", urlencode_without_page)
+    context.setdefault("request", request)
+    return app.jinja_env.get_template(template_name).render(**context)
+
+
+def error_page(message, code):
+    try:
+        return render_page("error.html", msg=message), code
+    except Exception:
+        app.logger.exception("Could not render the error page")
+        return f"<h1>{escape(message)}</h1><p><a href='/'>Back to ZedGames</a></p>", code
 
 
 def seller_rating(seller_id):
@@ -378,7 +620,9 @@ def seller_rating(seller_id):
 
 
 def order_access(order, user):
-    return user and (user["role"] == "admin" or user["id"] in (order["buyer_id"], order["seller_id"]))
+    if is_admin():
+        return True
+    return bool(user and user["id"] in (order["buyer_id"], order["seller_id"]))
 
 
 def get_order(order_id):
@@ -389,6 +633,31 @@ def get_order(order_id):
                JOIN users s ON s.id=o.seller_id WHERE o.id=%s""",
             (order_id,),
         )
+
+
+def parse_listing_form(form):
+    """Shared validation for creating and editing a listing."""
+    try:
+        level = int(form.get("level") or 0)
+    except ValueError:
+        level = -1
+    try:
+        price = float(form.get("price", "0"))
+    except ValueError:
+        price = 0.0
+    if not math.isfinite(price):
+        price = 0.0
+    data = {
+        "title": form.get("title", "").strip()[:120],
+        "description": form.get("description", "").strip()[:5000],
+        "tier": form.get("tier", "").strip()[:40],
+        "skins": form.get("skins", "").strip()[:500],
+        "weapons": form.get("weapons", "").strip()[:500],
+        "level": level,
+        "price": round(price, 2),
+    }
+    valid = len(data["title"]) >= 4 and 0 < data["price"] <= 10000000 and 0 <= level <= 1000
+    return valid, data
 
 
 # ------------------------------ Marketplace --------------------------------
@@ -417,7 +686,7 @@ def home():
         params.append(game)
     if term:
         conditions.append("(l.title ILIKE %s OR l.description ILIKE %s OR l.game ILIKE %s)")
-        params.extend([f"%{term}%", f"%{term}%", f"%{term}%"])
+        params.extend([f"%{term}%"] * 3)
     if lo:
         try:
             conditions.append("l.price >= %s")
@@ -443,7 +712,7 @@ def home():
         order_by = "l.price DESC,l.created_at DESC"
     where = " AND ".join(conditions)
     page_size = 12
-    featured, top_sellers = [], []
+    top_sellers = []
     with Database() as db:
         total = db.one(
             f"SELECT COUNT(*) AS n FROM listings l JOIN users u ON u.id=l.seller_id WHERE {where}",
@@ -475,14 +744,16 @@ def home():
                FROM users u JOIN sellers s ON s.user_id=u.id
                WHERE s.status='approved' AND u.banned=FALSE"""
         )
-        for r in rows:
-            if r["sales"] > 0 and r["rating"]:
-                trust = float(r["rating"]) / 5 * 100 - (r["disputes"] / r["sales"]) * 30
-                top_sellers.append({"id": r["id"], "name": r["name"], "sales": r["sales"],
-                                    "rating": round(float(r["rating"]), 1),
-                                    "trust": int(max(0, min(100, round(trust))))})
-        top_sellers.sort(key=lambda x: (x["trust"], x["sales"]), reverse=True)
-        top_sellers = top_sellers[:5]
+    for r in rows:
+        if r["sales"] > 0 and r["rating"]:
+            trust = float(r["rating"]) / 5 * 100 - (r["disputes"] / r["sales"]) * 30
+            top_sellers.append({
+                "id": r["id"], "name": r["name"], "sales": r["sales"],
+                "rating": round(float(r["rating"]), 1),
+                "trust": int(max(0, min(100, round(trust)))),
+            })
+    top_sellers.sort(key=lambda x: (x["trust"], x["sales"]), reverse=True)
+    top_sellers = top_sellers[:5]
     counts = {r["game"]: r["n"] for r in count_rows}
     pages = max(1, math.ceil(total / page_size))
     return render_page(
@@ -496,20 +767,21 @@ def home():
 def listing_detail(listing_id):
     with Database() as db:
         listing = db.one(
-            """SELECT l.*,u.name AS seller_name,u.id AS seller_id,s.facebook_url
+            """SELECT l.*,u.name AS seller_name,s.facebook_url
                FROM listings l JOIN users u ON u.id=l.seller_id
                LEFT JOIN sellers s ON s.user_id=u.id WHERE l.id=%s""",
             (listing_id,),
         )
-    if not listing:
-        abort(404)
-    viewer = current_user()
-    if listing["status"] in ("pending", "rejected", "removed") and not (
-        viewer and (viewer["role"] == "admin" or viewer["id"] == listing["seller_id"])
-    ):
-        abort(404)
-    with Database() as db:
-        images = db.all("SELECT image_key FROM listing_images WHERE listing_id=%s ORDER BY position", (listing_id,))
+        if not listing:
+            abort(404)
+        if listing["status"] in ("pending", "rejected", "removed"):
+            viewer = current_user()
+            if not (is_admin() or (viewer and viewer["id"] == listing["seller_id"])):
+                abort(404)
+        images = db.all(
+            "SELECT image_key FROM listing_images WHERE listing_id=%s ORDER BY position",
+            (listing_id,),
+        )
     return render_page("listing.html", l=listing, images=images, rating=seller_rating(listing["seller_id"]))
 
 
@@ -562,13 +834,10 @@ def register():
         try:
             with Database() as db:
                 user = db.one(
-                    """INSERT INTO users(name,phone,password_hash)
-                       VALUES(%s,%s,%s) RETURNING id""",
+                    "INSERT INTO users(name,phone,password_hash) VALUES(%s,%s,%s) RETURNING id",
                     (name, phone, generate_password_hash(password)),
                 )
-            session.clear()
-            session["uid"] = user["id"]
-            csrf_token()
+            start_user_session(user["id"])
             flash("Welcome to ZedGames. Your account has been created.")
             return redirect(url_for("home"))
         except psycopg2.IntegrityError:
@@ -592,19 +861,16 @@ def login():
         elif user["banned"]:
             flash("This account has been suspended. Contact ZedGames support.")
         else:
-            session.clear()
-            session["uid"] = user["id"]
-            csrf_token()
-            destination = request.args.get("next", "")
-            if not destination.startswith("/") or destination.startswith("//"):
-                destination = url_for("home")
-            return redirect(destination)
+            start_user_session(user["id"])
+            return redirect(safe_next("home"))
     return render_page("auth.html", mode="login")
 
 
 @app.route("/logout")
 def logout():
-    session.clear()
+    session.pop("uid", None)
+    g.pop("user", None)
+    g.pop("approved", None)
     flash("You have been logged out.")
     return redirect(url_for("home"))
 
@@ -634,22 +900,36 @@ def account():
 
 # ------------------------------ Seller onboarding -------------------------
 
+def clean_facebook_url(value):
+    value = (value or "").strip()
+    if value and not value.lower().startswith(("http://", "https://")):
+        value = "https://" + value
+    host = (urlparse(value).hostname or "").lower()
+    if host.endswith(("facebook.com", "fb.com", "fb.me")):
+        return value[:300]
+    return ""
+
+
 @app.route("/sell/apply", methods=["GET", "POST"])
 @login_required
 def sell_apply():
     user = current_user()
     with Database() as db:
-        existing = db.one("SELECT * FROM sellers WHERE user_id=%s", (user["id"],))
+        existing = db.one("SELECT status FROM sellers WHERE user_id=%s", (user["id"],))
+    if existing and existing["status"] in ("pending", "approved"):
+        return redirect(url_for("sell_status"))
     if request.method == "POST":
         require_csrf()
-        facebook = request.form.get("facebook_url", "").strip()
+        facebook = clean_facebook_url(request.form.get("facebook_url", ""))
         nrc = request.form.get("nrc_number", "").strip()[:40]
-        if not (facebook.startswith("https://") or facebook.startswith("http://")) or len(nrc) < 5:
-            flash("Enter a valid Facebook profile link and NRC number.")
+        if not facebook:
+            flash("Enter your Facebook profile link (it should look like facebook.com/yourname).")
+        elif len(nrc) < 5:
+            flash("Enter your NRC number.")
         else:
             try:
-                nrc_key = upload_image(request.files.get("nrc_photo"), private=True)
-                selfie_key = upload_image(request.files.get("selfie"), private=True)
+                nrc_key = upload_image(request.files.get("nrc_photo"), private=True, max_bytes=KYC_MAX_BYTES)
+                selfie_key = upload_image(request.files.get("selfie"), private=True, max_bytes=KYC_MAX_BYTES)
                 if not nrc_key or not selfie_key:
                     raise ValueError("Upload both your NRC photo and your face photo.")
                 with Database() as db:
@@ -663,11 +943,11 @@ def sell_apply():
                     )
                 flash("Your seller application has been submitted.")
                 return redirect(url_for("sell_status"))
-            except ValueError as exc:
+            except ValueError as exc:       # includes StorageError
                 flash(str(exc))
             except Exception:
-                app.logger.exception("Seller application upload failed")
-                flash("We could not submit your application. Check Backblaze settings and try again.")
+                app.logger.exception("Seller application failed")
+                flash("We could not save your application. Please try again in a minute.")
     rejected = bool(existing and existing["status"] == "rejected")
     return render_page("sell_apply.html", rejected=rejected)
 
@@ -677,12 +957,14 @@ def sell_apply():
 def sell_status():
     user = current_user()
     with Database() as db:
-        seller = db.one("SELECT status FROM sellers WHERE user_id=%s", (user["id"],))
-    if seller and seller["status"] == "approved":
-        status = "approved"
-    else:
-        status = "pending"
-    return render_page("sell_status.html", status=status)
+        seller = db.one("SELECT status,note FROM sellers WHERE user_id=%s", (user["id"],))
+    if not seller:
+        return redirect(url_for("sell_apply"))
+    if seller["status"] == "rejected":
+        reason = f" Reason: {seller['note']}" if seller["note"] else ""
+        flash("Your seller application was not approved." + reason + " You can apply again.")
+        return redirect(url_for("sell_apply"))
+    return render_page("sell_status.html", status="approved" if seller["status"] == "approved" else "pending")
 
 
 @app.route("/sell/new", methods=["GET", "POST"])
@@ -692,49 +974,30 @@ def sell_new():
         require_csrf()
         user = current_user()
         game = request.form.get("game", "").upper()
-        title = request.form.get("title", "").strip()[:120]
-        description = request.form.get("description", "").strip()[:5000]
-        tier = request.form.get("tier", "").strip()[:40]
-        skins = request.form.get("skins", "").strip()[:500]
-        weapons = request.form.get("weapons", "").strip()[:500]
-        try:
-            level = int(request.form.get("level") or 0)
-        except ValueError:
-            level = -1
-        try:
-            price = float(request.form.get("price", "0"))
-        except ValueError:
-            price = 0
+        valid, data = parse_listing_form(request.form)
         files = [f for f in request.files.getlist("images") if f and f.filename][:MAX_IMAGES]
-        if game not in GAMES or len(title) < 4 or price <= 0 or price > 10000000 or level < 0 or level > 1000:
+        if game not in GAMES or not valid:
             flash("Check the game, title, level and price. Price must be greater than zero.")
         elif not files:
             flash("Add at least one screenshot of the account.")
         else:
             try:
-                keys = []
-                for f in files:
-                    f.seek(0, 2)
-                    size = f.tell()
-                    f.seek(0)
-                    if size > MAX_IMAGE_BYTES:
-                        raise ValueError("Each image must be 5 MB or smaller.")
-                    keys.append(upload_image(f))
-                status = "active" if user["role"] == "admin" else "pending"
+                keys = [upload_image(f) for f in files]
                 with Database() as db:
                     row = db.one(
                         """INSERT INTO listings(seller_id,game,title,description,price,image_key,status,tier,level,skins,weapons)
-                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                        (user["id"], game, title, description, price, keys[0], status, tier, level or None, skins, weapons),
+                           VALUES(%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s) RETURNING id""",
+                        (user["id"], game, data["title"], data["description"], data["price"], keys[0],
+                         data["tier"], data["level"] or None, data["skins"], data["weapons"]),
                     )
                     for pos, key in enumerate(keys):
                         db.execute(
                             "INSERT INTO listing_images(listing_id,image_key,position) VALUES(%s,%s,%s)",
                             (row["id"], key, pos),
                         )
-                flash("Listing submitted. It will appear once an admin approves it." if status == "pending" else "Your listing is now published.")
+                flash("Listing submitted. It will appear once an admin approves it.")
                 return redirect(url_for("dashboard"))
-            except ValueError as exc:
+            except ValueError as exc:       # includes StorageError
                 flash(str(exc))
             except Exception:
                 app.logger.exception("Create listing failed")
@@ -742,39 +1005,38 @@ def sell_new():
     return render_page("sell_new.html", games=GAMES)
 
 
-@app.route("/sell/<int:listing_id>/edit", methods=["GET", "POST"])
-@login_required
-def sell_edit(listing_id):
+def listing_for_editing(listing_id):
+    """Return (listing, user) if the current visitor may edit it, else abort."""
     user = current_user()
+    if not user and not is_admin():
+        abort(403)
     with Database() as db:
         listing = db.one("SELECT * FROM listings WHERE id=%s", (listing_id,))
     if not listing:
         abort(404)
-    if listing["seller_id"] != user["id"] and user["role"] != "admin":
+    if not is_admin() and listing["seller_id"] != user["id"]:
         abort(403)
+    return listing, user
+
+
+@app.route("/sell/<int:listing_id>/edit", methods=["GET", "POST"])
+def sell_edit(listing_id):
+    if not current_user() and not is_admin():
+        flash("Please log in to continue.")
+        return redirect(url_for("login", next=request.path))
+    listing, _user = listing_for_editing(listing_id)
     if request.method == "POST":
         require_csrf()
-        title = request.form.get("title", "").strip()[:120]
-        description = request.form.get("description", "").strip()[:5000]
-        tier = request.form.get("tier", "").strip()[:40]
-        skins = request.form.get("skins", "").strip()[:500]
-        weapons = request.form.get("weapons", "").strip()[:500]
-        try:
-            level = int(request.form.get("level") or 0)
-        except ValueError:
-            level = -1
-        try:
-            price = float(request.form.get("price", "0"))
-        except ValueError:
-            price = 0
-        if len(title) < 4 or price <= 0 or level < 0 or level > 1000:
+        valid, data = parse_listing_form(request.form)
+        if not valid:
             flash("Enter a valid title, level and price.")
         else:
             with Database() as db:
                 db.execute(
                     """UPDATE listings SET title=%s,description=%s,price=%s,tier=%s,level=%s,skins=%s,weapons=%s
                        WHERE id=%s""",
-                    (title, description, price, tier, level or None, skins, weapons, listing_id),
+                    (data["title"], data["description"], data["price"], data["tier"],
+                     data["level"] or None, data["skins"], data["weapons"], listing_id),
                 )
             flash("Listing updated.")
             return redirect(url_for("listing_detail", listing_id=listing_id))
@@ -782,19 +1044,13 @@ def sell_edit(listing_id):
 
 
 @app.route("/sell/<int:listing_id>/remove", methods=["POST"])
-@login_required
 def sell_remove(listing_id):
     require_csrf()
-    user = current_user()
+    listing_for_editing(listing_id)
     with Database() as db:
-        listing = db.one("SELECT * FROM listings WHERE id=%s", (listing_id,))
-        if not listing:
-            abort(404)
-        if listing["seller_id"] != user["id"] and user["role"] != "admin":
-            abort(403)
         db.execute("UPDATE listings SET status='removed' WHERE id=%s", (listing_id,))
     flash("Listing removed.")
-    return redirect(url_for("home"))
+    return redirect(url_for("admin_dashboard") if is_admin() else url_for("home"))
 
 
 # ------------------------------ Dashboard / orders -------------------------
@@ -805,8 +1061,7 @@ def dashboard():
     user = current_user()
     with Database() as db:
         orders = db.all(
-            """SELECT o.*,o.title,o.amount FROM orders o
-               WHERE o.buyer_id=%s OR o.seller_id=%s ORDER BY o.created_at DESC""",
+            "SELECT * FROM orders WHERE buyer_id=%s OR seller_id=%s ORDER BY created_at DESC",
             (user["id"], user["id"]),
         )
         listings = db.all(
@@ -840,9 +1095,21 @@ def buy(listing_id):
         if listing["seller_id"] == user["id"]:
             flash("You cannot buy your own listing.")
             return redirect(url_for("listing_detail", listing_id=listing_id))
+        # Stop two buyers paying for the same account at the same time.
+        open_order = db.one(
+            """SELECT id,buyer_id FROM orders WHERE listing_id=%s AND (
+                 status IN ('paid','delivered','disputed')
+                 OR (status='awaiting_payment' AND created_at >= NOW() - (%s * INTERVAL '1 minute')))
+               ORDER BY id DESC LIMIT 1""",
+            (listing_id, ORDER_EXPIRY_MINUTES),
+        )
+        if open_order:
+            if open_order["buyer_id"] == user["id"]:
+                return redirect(url_for("order_detail", order_id=open_order["id"]))
+            flash("Another buyer is already purchasing this account. Please check again later.")
+            return redirect(url_for("listing_detail", listing_id=listing_id))
         order = db.one(
-            """INSERT INTO orders(listing_id,buyer_id,seller_id,title,amount)
-               VALUES(%s,%s,%s,%s,%s) RETURNING id""",
+            "INSERT INTO orders(listing_id,buyer_id,seller_id,title,amount) VALUES(%s,%s,%s,%s,%s) RETURNING id",
             (listing_id, user["id"], listing["seller_id"], listing["title"], listing["price"]),
         )
     flash("Order created. Follow the payment instructions shown on your order page.")
@@ -850,9 +1117,11 @@ def buy(listing_id):
 
 
 @app.route("/order/<int:order_id>", methods=["GET", "POST"])
-@login_required
 def order_detail(order_id):
     user = current_user()
+    if not user and not is_admin():
+        flash("Please log in to continue.")
+        return redirect(url_for("login", next=request.path))
     order = get_order(order_id)
     if not order:
         abort(404)
@@ -860,6 +1129,8 @@ def order_detail(order_id):
         abort(403)
     if request.method == "POST":
         require_csrf()
+        if not user:                      # the admin panel can read orders but not chat
+            abort(403)
         body = request.form.get("body", "").strip()
         if not body or len(body) > 2000:
             flash("Write a message of up to 2,000 characters.")
@@ -877,7 +1148,10 @@ def order_detail(order_id):
             (order_id,),
         )
         dispute = db.one("SELECT * FROM disputes WHERE order_id=%s", (order_id,))
-        review = db.one("SELECT * FROM reviews WHERE order_id=%s AND buyer_id=%s", (order_id, user["id"]))
+        review = db.one(
+            "SELECT * FROM reviews WHERE order_id=%s AND buyer_id=%s",
+            (order_id, user["id"] if user else 0),
+        )
     return render_page("order.html", o=order, msgs=messages, dispute=dispute, review=review)
 
 
@@ -925,7 +1199,7 @@ def order_dispute(order_id):
     user = current_user()
     reason = request.form.get("reason", "").strip()[:3000]
     order = get_order(order_id)
-    if not order or not order_access(order, user) or user["role"] == "admin":
+    if not order or user["id"] not in (order["buyer_id"], order["seller_id"]):
         abort(403)
     if order["status"] not in ("paid", "delivered", "completed") or order["payout_status"] == "released":
         flash("This order can no longer be disputed.")
@@ -970,12 +1244,11 @@ def order_review(order_id):
     return redirect(url_for("order_detail", order_id=order_id))
 
 
-# ------------------------------ Admin ---------------------------------------
+# ------------------------------ Admin panel ---------------------------------
 
 @app.route("/admin")
 @admin_required
 def admin_dashboard():
-    user = current_user()
     term = request.args.get("u", "").strip()[:100]
     with Database() as db:
         stats = {
@@ -1014,12 +1287,11 @@ def admin_dashboard():
                 (f"%{term}%", f"%{term}%"),
             )
         else:
-            users = db.all(
-                "SELECT id,name,phone,role,banned FROM users ORDER BY created_at DESC LIMIT 100"
-            )
+            users = db.all("SELECT id,name,phone,role,banned FROM users ORDER BY created_at DESC LIMIT 100")
     return render_page(
-        "admin.html", stats=stats, sellers=sellers, pending_listings=pending_listings, live_listings=live_listings, orders=orders,
-        disputes=disputes, users=users, term=term, now=datetime.now(timezone.utc),
+        "admin.html", stats=stats, sellers=sellers, pending_listings=pending_listings,
+        live_listings=live_listings, orders=orders, disputes=disputes, users=users,
+        term=term, now=datetime.now(timezone.utc),
     )
 
 
@@ -1058,14 +1330,13 @@ def admin_kyc(user_id):
         )
     if not seller:
         abort(404)
-    # Signed URLs expire after five minutes, as stated in the page.
+    # Signed image links expire after five minutes, as the page says.
     return render_page("kyc.html", s=seller)
 
 
-def admin_seller_status(user_id, status):
+def set_seller_status(user_id, status):
     with Database() as db:
-        seller = db.one("SELECT user_id FROM sellers WHERE user_id=%s", (user_id,))
-        if not seller:
+        if not db.one("SELECT user_id FROM sellers WHERE user_id=%s", (user_id,)):
             abort(404)
         note = request.form.get("note", "").strip()[:500] if status == "rejected" else None
         db.execute("UPDATE sellers SET status=%s,note=%s WHERE user_id=%s", (status, note, user_id))
@@ -1075,7 +1346,7 @@ def admin_seller_status(user_id, status):
 @admin_required
 def admin_seller_approve(user_id):
     require_csrf()
-    admin_seller_status(user_id, "approved")
+    set_seller_status(user_id, "approved")
     flash("Seller approved.")
     return redirect(url_for("admin_dashboard"))
 
@@ -1084,7 +1355,7 @@ def admin_seller_approve(user_id):
 @admin_required
 def admin_seller_reject(user_id):
     require_csrf()
-    admin_seller_status(user_id, "rejected")
+    set_seller_status(user_id, "rejected")
     flash("Seller application rejected.")
     return redirect(url_for("admin_dashboard"))
 
@@ -1132,7 +1403,10 @@ def admin_complete_dispute(order_id):
                 (PAYOUT_HOLD_DAYS, order_id),
             )
             db.execute("UPDATE listings SET status='sold' WHERE id=%s", (order["listing_id"],))
-            db.execute("UPDATE disputes SET status='resolved',resolution='Resolved in seller favour',resolved_at=NOW() WHERE order_id=%s", (order_id,))
+            db.execute(
+                "UPDATE disputes SET status='resolved',resolution='Resolved in seller favour',resolved_at=NOW() WHERE order_id=%s",
+                (order_id,),
+            )
             flash("Dispute resolved in seller's favour.")
     return redirect(url_for("admin_dashboard"))
 
@@ -1146,9 +1420,15 @@ def admin_refund(order_id):
         if not order or order["status"] not in ("paid", "delivered", "disputed"):
             flash("This order cannot be refunded from its current status.")
         else:
-            db.execute("UPDATE orders SET status='refunded',payout_status='refunded',updated_at=NOW() WHERE id=%s", (order_id,))
+            db.execute(
+                "UPDATE orders SET status='refunded',payout_status='refunded',updated_at=NOW() WHERE id=%s",
+                (order_id,),
+            )
             db.execute("UPDATE listings SET status='active' WHERE id=%s AND status='sold'", (order["listing_id"],))
-            db.execute("UPDATE disputes SET status='resolved',resolution='Refunded by administrator',resolved_at=NOW() WHERE order_id=%s", (order_id,))
+            db.execute(
+                "UPDATE disputes SET status='resolved',resolution='Refunded by administrator',resolved_at=NOW() WHERE order_id=%s",
+                (order_id,),
+            )
             flash("Order marked refunded. Remember to make the actual refund separately.")
     return redirect(url_for("admin_dashboard"))
 
@@ -1159,7 +1439,14 @@ def admin_release_payout(order_id):
     require_csrf()
     with Database() as db:
         order = db.one("SELECT * FROM orders WHERE id=%s FOR UPDATE", (order_id,))
-        if not order or order["status"] != "completed" or order["payout_status"] != "held" or not order["payout_release_at"] or order["payout_release_at"] > datetime.now(timezone.utc):
+        ready = (
+            order
+            and order["status"] == "completed"
+            and order["payout_status"] == "held"
+            and order["payout_release_at"]
+            and order["payout_release_at"] <= datetime.now(timezone.utc)
+        )
+        if not ready:
             flash("Payout is not ready to be released.")
         else:
             db.execute("UPDATE orders SET payout_status='released',updated_at=NOW() WHERE id=%s", (order_id,))
@@ -1176,14 +1463,13 @@ def admin_resolve_dispute(dispute_id):
         flash("Enter a resolution.")
         return redirect(url_for("admin_dashboard"))
     with Database() as db:
-        dispute = db.one("SELECT * FROM disputes WHERE id=%s", (dispute_id,))
-        if not dispute:
+        if not db.one("SELECT id FROM disputes WHERE id=%s", (dispute_id,)):
             abort(404)
         db.execute(
             "UPDATE disputes SET status='resolved',resolution=%s,resolved_at=NOW() WHERE id=%s",
             (resolution, dispute_id),
         )
-        # Resolution is recorded; an administrator must separately choose refund or seller payout.
+    # The resolution is only recorded; use the order buttons to refund or pay the seller.
     flash("Dispute resolution saved. Use the order controls to decide the payment outcome.")
     return redirect(url_for("admin_dashboard"))
 
@@ -1194,37 +1480,39 @@ def admin_user_action(user_id, action):
     require_csrf()
     if action not in ("ban", "unban"):
         abort(404)
-    if user_id == current_user()["id"]:
-        flash("You cannot suspend your own admin account.")
-    else:
-        with Database() as db:
-            db.execute("UPDATE users SET banned=%s WHERE id=%s", (action == "ban", user_id))
-        flash("User suspended." if action == "ban" else "User restored.")
+    with Database() as db:
+        db.execute("UPDATE users SET banned=%s WHERE id=%s", (action == "ban", user_id))
+    flash("User suspended." if action == "ban" else "User restored.")
     return redirect(url_for("admin_dashboard"))
 
 
 # ------------------------------ Error pages ---------------------------------
 
+@app.errorhandler(400)
+def bad_request(error):
+    message = getattr(error, "description", None) or "That request could not be processed."
+    return error_page(message, 400)
+
+
 @app.errorhandler(403)
 def forbidden(error):
-    return render_page("error.html", msg="You don't have permission to access this page."), 403
+    return error_page("You don't have permission to access this page.", 403)
 
 
 @app.errorhandler(404)
 def not_found(error):
-    return render_page("error.html", msg="The page or listing could not be found."), 404
+    return error_page("The page or listing could not be found.", 404)
 
 
 @app.errorhandler(413)
 def too_large(error):
-    flash("That upload is too large. Maximum total upload size is 32 MB.")
+    flash("That upload is too large. The maximum total upload size is 32 MB.")
     return redirect(request.referrer or url_for("home"))
 
 
 @app.errorhandler(500)
 def server_error(error):
-    app.logger.exception("Unexpected server error")
-    return render_page("error.html", msg="Something went wrong. Please try again."), 500
+    return error_page("Something went wrong. Please try again.", 500)
 
 
 if __name__ == "__main__":
